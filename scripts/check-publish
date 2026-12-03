@@ -1,0 +1,106 @@
+#!/bin/bash
+set -uo pipefail
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root" || exit 2
+work="$(mktemp -d -t publishcheck)"
+trap 'rm -rf "$work"' EXIT
+problems="$work/problems"
+: >"$problems"
+flag() { printf '%s\n' "$*" >>"$problems"; }
+
+git add -n . 2>/dev/null | sed -n "s/^add '\(.*\)'$/\1/p" >"$work/files"
+total="$(wc -l <"$work/files" | tr -d ' ')"
+[ "$total" -gt 0 ] || { echo "git add -n . lists no files: nothing to check"; exit 0; }
+
+grep -E '(^|/)\.env(\.|$)' "$work/files" | grep -v -E '(^|/)\.env\.example$' | sed 's/^/env file: /' >>"$problems"
+grep -E '(^|/)(node_modules|\.build|\.swiftpm|DerivedData|xcuserdata|data|dist|build|target|\.claude|\.cloudflared)/' "$work/files" | sed 's/^/build output or local state: /' >>"$problems"
+grep -E '\.(sqlite|sqlite3|db|db-wal|db-shm|log|pid|zip|ipa|xcarchive|xcuserstate|p8|p12|pem|key|cer|mobileprovision|provisionprofile)$|\.sqlite-|(^|/)\.DS_Store$|(^|/)CLAUDE\.md$|^server/gpu/bin/' "$work/files" | sed 's/^/junk or credential file: /' >>"$problems"
+
+: >"$work/text"
+while IFS= read -r f; do
+  [ -f "$f" ] || continue
+  size="$(stat -f %z "$f" 2>/dev/null || stat -c %s "$f")"
+  [ "$size" -le 1048576 ] || flag "larger than 1 MB ($size bytes): $f"
+  if [ "$size" -gt 0 ] && ! grep -q -I . "$f"; then
+    case "$f" in
+      *.png|*.jpg|*.jpeg|*.gif|*.webp|*.svg|*.pdf|*.icns|*.ico|*.ttf|*.otf|*.woff|*.woff2) ;;
+      *) flag "binary file: $f" ;;
+    esac
+    continue
+  fi
+  printf '%s\0' "$f" >>"$work/text"
+done <"$work/files"
+
+scan() {
+  local label="$1" regex="$2"
+  xargs -0 grep -n -o -E -- "$regex" <"$work/text" 2>/dev/null | awk -F: -v l="$label" '{ m = $3; for (i = 4; i <= NF; i++) m = m ":" $i; if (length(m) > 14) m = substr(m, 1, 10) "..."; print l ": " $1 ":" $2 "  " m }' >>"$problems"
+}
+
+scan "Keenable key" 'keen_[A-Za-z0-9_-]{16,}'
+scan "Creem key" 'creem_(test_|live_)?[A-Za-z0-9]{16,}'
+scan "webhook secret" 'whsec_[A-Za-z0-9+/=]{16,}'
+scan "Anthropic key" 'sk-ant-[A-Za-z0-9_-]{20,}'
+scan "Verda credential" '\bdc_[A-Za-z0-9]{16,}'
+scan "generic key" '\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{16,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{30,}|xox[abpr]-[A-Za-z0-9-]{20,}'
+scan "private key" 'BEGIN [A-Z ]*PRIVATE KEY'
+scan "Cloudflare tunnel credential" '"(AccountTag|TunnelSecret|TunnelID)"'
+scan "assigned secret" '(api[_-]?key|secret|token|password)["'"'"']?[[:space:]]*[:=][[:space:]]*["'"'"'][A-Za-z0-9_+/=-]{20,}["'"'"']'
+scan "home or temp path" '/Users/[A-Za-z0-9._-]+|/home/[a-z][A-Za-z0-9._-]+|/private/(tmp|var)/[A-Za-z0-9._-]+|/var/folders/[A-Za-z0-9_]+'
+scan "Apple team id" '(DEVELOPMENT_TEAM|DevelopmentTeam)[[:space:]"]*[:=][[:space:]"]*[A-Z0-9]{10}'
+scan "email address" '[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.(com|io|dev|net|org|app|me|ai|co|fi|ru|de|uk|edu)\b'
+
+xargs -0 perl -ne '
+  next if $ARGV =~ /(\.lock|\.resolved|\.pbxproj)$/;
+  next if length($_) > 600;
+  while (/([A-Za-z0-9+\/_=-]{28,})/g) {
+    my $t = $1;
+    next unless $t =~ /[a-z]/ && $t =~ /[A-Z]/ && $t =~ /[0-9]/;
+    my %c; $c{$_}++ for split //, $t;
+    my $h = 0; for (values %c) { my $p = $_ / length($t); $h -= $p * log($p) / log(2) }
+    printf "%s\t%d\t%s\n", $ARGV, $., substr($t, 0, 10) if $h > 4.3;
+  }
+  close ARGV if eof;
+' <"$work/text" >"$work/entropy"
+printf '%s\n' "server/orchestrator/try.ts	KIXQJ3rJ9r" "server/orchestrator/try.ts	44AFFq5kSi" >"$work/allowed"
+awk -F '\t' 'FNR == 1 { pass++ } pass == 1 { ok[$1 "\t" $2] = 1; next } pass == 2 { n[$1]++; next } n[$1] <= 20 && !(($1 "\t" $3) in ok) { print "high-entropy string: " $1 ":" $2 "  " $3 "..." }' "$work/allowed" "$work/entropy" "$work/entropy" >>"$problems"
+awk -F '\t' '{ n[$1]++ } END { for (f in n) if (n[f] > 20) print "note: " f " holds an embedded data block (" n[f] " high-entropy lines); the key patterns above still apply to it" }' "$work/entropy" >"$work/notes"
+
+: >"$work/needles"
+add_needle() { local v="$1"; [ "${#v}" -ge 5 ] && printf '%s\n' "$v" >>"$work/needles"; }
+if [ -f .env ]; then
+  sed -nE 's/^[[:space:]]*(export[[:space:]]+)?[A-Za-z_][A-Za-z0-9_]*=//p' .env | sed -E "s/^[\"']//; s/[\"'][[:space:]]*$//; s/[[:space:]]+$//" |
+    grep -v -E '^(https?://(localhost|127\.0\.0\.1)(:[0-9]+)?/?|[0-9]+|[a-z]+|true|false)$' | while IFS= read -r v; do add_needle "$v"; done
+fi
+add_needle "$(id -un)"
+add_needle "$(id -F 2>/dev/null || true)"
+add_needle "$(git config user.name || true)"
+email="$(git config user.email || true)"
+add_needle "$email"
+case "$email" in *@*) domain="${email#*@}"; case "$domain" in gmail.com|icloud.com|me.com|outlook.com|users.noreply.github.com) ;; *) add_needle "$domain" ;; esac ;; esac
+add_needle "$(scutil --get ComputerName 2>/dev/null || true)"
+add_needle "$(scutil --get LocalHostName 2>/dev/null || true)"
+security find-identity -v -p codesigning 2>/dev/null | sed -nE 's/.*"([^"]+)".*/\1/p' | while IFS= read -r ident; do
+  add_needle "$ident"
+  team="$(printf '%s' "$ident" | sed -nE 's/.*\(([A-Z0-9]{10})\)$/\1/p')"
+  [ -n "$team" ] && add_needle "$team"
+  security find-certificate -c "$ident" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -nE 's/.*OU ?= ?([A-Z0-9]{10}).*/\1/p' | while IFS= read -r ou; do add_needle "$ou"; done
+done
+if command -v xcrun >/dev/null && xcrun devicectl list devices --json-output "$work/devices.json" >/dev/null 2>&1; then
+  jq -r '.result.devices[] | .deviceProperties.name // empty, .hardwareProperties.udid // empty' "$work/devices.json" 2>/dev/null |
+    grep -v -E '^(iPhone|iPad|Mac|MacBook|Apple)[A-Za-z0-9 ]*$' | while IFS= read -r v; do add_needle "$v"; done
+fi
+sort -u "$work/needles" -o "$work/needles"
+if [ -s "$work/needles" ]; then
+  xargs -0 grep -n -i -F -f "$work/needles" <"$work/text" 2>/dev/null | cut -d: -f1,2 | sed 's/^/local secret or identifier (from .env, git config, keychain or devices): /' >>"$problems"
+fi
+
+cat "$work/notes"
+count="$(sort -u "$problems" | grep -c . || true)"
+if [ "$count" -gt 0 ]; then
+  sort -u "$problems"
+  echo
+  echo "NOT CLEAN: $count problem(s) in $total file(s) that git add . would add ($(wc -l <"$work/needles" | tr -d ' ') local identifiers checked)"
+  exit 1
+fi
+echo "CLEAN: $total file(s) that git add . would add; no secrets, personal identifiers, junk or binaries ($(wc -l <"$work/needles" | tr -d ' ') local identifiers checked)"

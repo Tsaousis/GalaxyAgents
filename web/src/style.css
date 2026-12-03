@@ -1,0 +1,331 @@
+:root {
+  color-scheme: only dark;
+  --ink: #050a24;
+  --snow: #f4f8ff;
+  --ice: #9fc4ff;
+  --pale: #c9fff0;
+  --warm: #ffe7a6;
+  --gutter: 22px;
+  --horizon: 20%;
+  --words: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, "Segoe UI", Roboto, sans-serif;
+  --display: -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, "Segoe UI", Roboto, sans-serif;
+  --numbers: ui-monospace, "SF Mono", SFMono-Regular, Menlo, "Roboto Mono", monospace;
+}
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--ink);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+body {
+  position: fixed;
+  inset: 0;
+  color: var(--snow);
+  font-family: var(--words);
+  -webkit-font-smoothing: antialiased;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: none;
+}
+
+#sky, #veil {
+  position: fixed;
+  left: 0;
+  top: 0;
+  display: block;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+#sky {
+  width: 100%;
+  height: 100%;
+  background: var(--ink);
+}
+
+#veil {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.5s steps(3, end);
+}
+
+.frame {
+  position: fixed;
+  left: 0;
+  top: 0;
+  margin: 0;
+  transform-origin: 0 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: transform 1.1s cubic-bezier(0.2, 0.75, 0.1, 1), opacity 0.4s steps(2, end);
+}
+
+.frame canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: crisp-edges;
+  image-rendering: pixelated;
+}
+
+body.picture .frame {
+  opacity: 1;
+}
+
+.mine {
+  position: absolute;
+  overflow: visible;
+  fill: none;
+  stroke: var(--snow);
+  opacity: 0;
+  transition: opacity 0.4s steps(2, end);
+}
+
+.mine path {
+  stroke-width: 2px;
+  vector-effect: non-scaling-stroke;
+}
+
+.mine.shown {
+  opacity: 1;
+}
+
+.spark {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 56px;
+  height: 56px;
+  margin: -28px 0 0 -28px;
+  fill: var(--snow);
+  overflow: visible;
+  will-change: transform;
+  transition: fill 0.2s linear, opacity 0.6s ease;
+}
+
+.spark.warm {
+  fill: var(--warm);
+}
+
+body.dim .spark {
+  opacity: 0.45;
+}
+
+body.picture .spark,
+body.finale .spark {
+  opacity: 0;
+}
+
+header {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 16px);
+  left: calc(env(safe-area-inset-left) + var(--gutter));
+  right: calc(env(safe-area-inset-right) + var(--gutter));
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  transition: opacity 0.6s ease;
+}
+
+.mark {
+  font-family: var(--display);
+  font-style: italic;
+  font-weight: 800;
+  font-stretch: 125%;
+  font-size: 15px;
+  line-height: 18px;
+  letter-spacing: 0.06em;
+  color: var(--snow);
+  white-space: nowrap;
+}
+
+.handle {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--ice);
+  font: 400 13px/18px var(--words);
+  letter-spacing: 0.01em;
+  text-align: right;
+  text-overflow: ellipsis;
+  caret-color: var(--snow);
+  user-select: text;
+  -webkit-user-select: text;
+  border-radius: 0;
+  -webkit-appearance: none;
+  appearance: none;
+}
+
+.handle:focus {
+  color: var(--snow);
+}
+
+main {
+  position: fixed;
+  left: calc(env(safe-area-inset-left) + var(--gutter));
+  right: calc(env(safe-area-inset-right) + var(--gutter));
+  bottom: calc(var(--horizon) + 34px);
+}
+
+.earned, .doing {
+  transition: opacity 0.6s ease 0.35s;
+}
+
+body.greeting .earned,
+body.greeting .doing {
+  transition: opacity 0.2s ease;
+}
+
+.earned {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  font-family: var(--numbers);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+  font-weight: 300;
+  font-size: min(clamp(44px, 16vw, 84px), 12vh, calc((100vw - 2 * var(--gutter)) / (var(--digits, 5) * 0.62)));
+  line-height: 1;
+  letter-spacing: -0.04em;
+  white-space: nowrap;
+  color: var(--snow);
+}
+
+.unit {
+  font-family: var(--words);
+  font-size: 13px;
+  line-height: 16px;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+  color: var(--ice);
+}
+
+.doing {
+  margin-top: 12px;
+  min-height: 20px;
+  max-width: 30em;
+  font-size: 15px;
+  line-height: 20px;
+  letter-spacing: 0.005em;
+  color: rgba(244, 248, 255, 0.84);
+  font-variant-numeric: tabular-nums;
+}
+
+.doing.paid {
+  color: var(--warm);
+}
+
+.doing.proud {
+  color: var(--snow);
+}
+
+.hello {
+  visibility: hidden;
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  opacity: 0;
+  transform: translateY(6px);
+  pointer-events: none;
+  transition: opacity 0.35s ease, transform 0.35s ease, visibility 0s linear 0.35s;
+}
+
+.hello span {
+  font-size: 15px;
+  line-height: 20px;
+  color: var(--ice);
+}
+
+.hello b {
+  font-family: var(--display);
+  font-style: italic;
+  font-weight: 800;
+  font-stretch: 125%;
+  font-size: clamp(34px, 11vw, 54px);
+  line-height: 1.08;
+  letter-spacing: 0.01em;
+  color: var(--snow);
+  overflow-wrap: anywhere;
+}
+
+body.greeting .hello {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition: opacity 0.7s ease, transform 0.7s ease, visibility 0s;
+}
+
+body.greeting .earned,
+body.greeting .doing,
+body.greeting .handle {
+  opacity: 0;
+}
+
+.handle {
+  transition: opacity 0.7s ease;
+}
+
+.headline {
+  position: fixed;
+  top: calc(env(safe-area-inset-top) + 24px);
+  left: calc(env(safe-area-inset-left) + var(--gutter));
+  right: calc(env(safe-area-inset-right) + var(--gutter));
+  font-family: var(--display);
+  font-size: clamp(22px, 6.6vw, 32px);
+  line-height: 1.16;
+  font-weight: 650;
+  letter-spacing: -0.01em;
+  color: var(--snow);
+  opacity: 0;
+  transform: translateY(10px);
+  pointer-events: none;
+  transition: opacity 0.9s ease, transform 0.9s ease;
+}
+
+body.finale header,
+body.finale .doing,
+body.finale .hello {
+  opacity: 0;
+  pointer-events: none;
+}
+
+body.finale.cover #veil {
+  opacity: 1;
+}
+
+body.finale.headline-on .headline {
+  opacity: 1;
+  transform: none;
+}
+
+body.finale .mine {
+  opacity: 0;
+}
+
+body.finale.cover #sky {
+  visibility: hidden;
+  transition: visibility 0s 1.1s;
+}
+
+body:not(.cover) .headline {
+  top: calc(var(--picture-bottom, 40%) + 30px);
+  font-size: clamp(20px, 5.6vw, 26px);
+  line-height: 1.2;
+}

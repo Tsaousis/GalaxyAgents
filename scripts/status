@@ -1,0 +1,89 @@
+#!/bin/bash
+source "$(dirname "$0")/lib.sh"
+
+url="$(ns_current_url || true)"
+printf '%s\n' "${NS_BOLD}$NS_PRODUCT status${NS_OFF}  $(date '+%T')"
+echo
+
+printf '%s\n' "${NS_BOLD}tunnel${NS_OFF}"
+if ns_tunnel_alive; then
+  printf '  %-10s %s\n' "process" "pid $(cat "$NS_TUNNEL_PID"), $(cat "$NS_DATA/tunnel-mode.txt" 2>/dev/null || echo '?') mode, $(ns_tunnel_ready_connections) edge connections"
+else
+  printf '  %-10s %s\n' "process" "${NS_RED}not running${NS_OFF} (scripts/up)"
+fi
+printf '  %-10s %s\n' "url" "${url:-unknown}"
+if [ -n "$url" ]; then
+  printf '  %-10s %s\n' "public" "$(ns_public_probe "$url" /api/state || true)"
+  printf '  %-10s %s\n' "join" "$(ns_public_probe "$url" /join || true)"
+fi
+echo
+
+printf '%s\n' "${NS_BOLD}server${NS_OFF}  http://localhost:$NS_PORT"
+if ns_server_alive; then
+  printf '  %-10s %s\n' "process" "pid $(cat "$NS_SERVER_PID"), up since $(ps -p "$(cat "$NS_SERVER_PID")" -o lstart= | sed 's/^ *//; s/ *$//'), PUBLIC_URL=$(cat "$NS_SERVER_URL" 2>/dev/null)"
+else
+  owner="$(ns_port_owner "$NS_PORT")"
+  if [ -n "$owner" ]; then
+    printf '  %-10s %s\n' "process" "${NS_YELLOW}port $NS_PORT is served by pid $owner, not started by scripts/up${NS_OFF}"
+  else
+    printf '  %-10s %s\n' "process" "${NS_RED}not running${NS_OFF} (scripts/up)"
+  fi
+fi
+state="$(curl -s -m 4 "http://127.0.0.1:$NS_PORT/api/state" 2>/dev/null || true)"
+if [ -n "$state" ] && echo "$state" | jq -e '.devices' >/dev/null 2>&1; then
+  echo "$state" | jq -r '
+    def usd: (. / 1000000 * 10000 | round / 10000 | tostring) as $s | "$" + $s;
+    ([.devices[] | select(.online)]) as $on |
+    "  devices    \($on | length) online of \(.devices | length) known: " +
+      ([ ["mac","iphone","ipad","web"][] as $k | ($on | map(select(.caps.kind == $k)) | length) as $n | select($n > 0) | "\($n) \($k)" ] | join(", ") | if . == "" then "none" else . end) +
+      ([ ["idle","busy","away"][] as $s | ($on | map(select(.status.state == $s)) | length) as $n | select($n > 0) | "\($n) \($s)" ] | join(", ") | if . == "" then "" else "  (" + . + ")" end),
+    (.devices | map(select(.online)) | sort_by(.caps.kind)[] | "             \(.caps.kind | .[0:6])  \(.caps.name | .[0:28])  \(.status.state)  earned \(.earnedMicros | usd)  ok \(.jobsAccepted) rej \(.jobsRejected)"),
+    "  wallet     \(.wallet.account)  \(.wallet.balanceMicros | usd)",
+    "  tasks      \(.tasks | length) total: " + ([ ["planning","running","synthesizing","done","failed"][] as $s | (.tasks | map(select(.state == $s)) | length) as $n | select($n > 0) | "\($n) \($s)" ] | join(", ") | if . == "" then "none" else . end),
+    (.tasks | sort_by(-.createdAt) | .[0:3][] | "             \(.state | .[0:12])  \(.jobs | length) jobs  \(.prompt | gsub("\n"; " ") | .[0:60])"),
+    "  totals     paid to devices \(.totals.paidToProvidersMicros | usd), platform \(.totals.platformMicros | usd), jobs ok \(.totals.jobsAccepted) rejected \(.totals.jobsRejected)",
+    "  publicUrl  \(.publicUrl)"'
+else
+  printf '  %-10s %s\n' "api" "${NS_RED}/api/state not answering${NS_OFF}"
+fi
+pool_alive=0
+for f in "$NS_DATA"/pool/*.pid; do [ -f "$f" ] && ns_pid_matches "$f" "nightshift-cli" && pool_alive=$((pool_alive + 1)); done
+[ $pool_alive = 0 ] || printf '  %-10s %s\n' "pool-cli" "$pool_alive headless worker(s) from scripts/pool-cli (stop: scripts/pool-cli stop)"
+echo
+
+ios_bundle="$(ns_ios_bundle_id)"
+printf '%s\n' "${NS_BOLD}apps${NS_OFF}  macOS $NS_BUNDLE_ID, iOS $ios_bundle"
+for app in "$NS_DERIVED/Build/Products/Debug/$NS_PRODUCT.app" "$NS_DERIVED/Build/Products/Release/$NS_PRODUCT.app" /Applications/Nightshift.app; do
+  if [ -d "$app" ]; then
+    baked="$(/usr/libexec/PlistBuddy -c 'Print :NightshiftServerURL' "$app/Contents/Info.plist" 2>/dev/null || echo '?')"
+    running=""
+    pgrep -f "$app/Contents/MacOS/" >/dev/null 2>&1 && running=", running"
+    printf '  %-10s %s\n' "this Mac" "$app  url=$baked$running"
+  fi
+done
+for zip in "$NS_DIST"/Nightshift-macOS*.zip; do
+  [ -f "$zip" ] && printf '  %-10s %s\n' "package" "$zip ($(du -h "$zip" | cut -f1 | tr -d ' '), $(stat -f '%Sm' "$zip"))"
+done
+devjson="$(mktemp -t nsdev)"
+if xcrun devicectl list devices --json-output "$devjson" >/dev/null 2>&1; then
+  jq -r '.result.devices[] | select(.hardwareProperties.platform == "iOS" and .hardwareProperties.reality != "simulated" and .connectionProperties.pairingState == "paired") | [.hardwareProperties.udid, .connectionProperties.tunnelState, (.deviceProperties.name | gsub("\t"; " ")), (.hardwareProperties.productType // "")] | @tsv' "$devjson" |
+  while IFS=$'\t' read -r udid tunnel name model; do
+    if [ "$tunnel" = "unavailable" ]; then
+      printf '  %-10s %s\n' "${model:0:10}" "$name  ${NS_DIM}not reachable (plug in or join the same Wi-Fi)${NS_OFF}"
+      continue
+    fi
+    appjson="$(mktemp -t nsapps)"
+    if xcrun devicectl device info apps --device "$udid" --bundle-id "$ios_bundle" --json-output "$appjson" >/dev/null 2>&1; then
+      version="$(jq -r '.result.apps[0] | if . == null then "" else "\(.version // "?") (\(.bundleVersion // "?"))" end' "$appjson")"
+      if [ -n "$version" ]; then
+        printf '  %-10s %s\n' "${model:0:10}" "$name  ${NS_GREEN}installed${NS_OFF} $version"
+      else
+        printf '  %-10s %s\n' "${model:0:10}" "$name  not installed (scripts/ios)"
+      fi
+    else
+      printf '  %-10s %s\n' "${model:0:10}" "$name  connected, could not list apps (locked or Developer Mode off?)"
+    fi
+    rm -f "$appjson"
+  done
+fi
+rm -f "$devjson"

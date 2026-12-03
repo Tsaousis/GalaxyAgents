@@ -1,0 +1,85 @@
+#!/bin/bash
+source "$(dirname "$0")/lib.sh"
+
+package=0
+launch=1
+config=Release
+for arg in "$@"; do
+  case "$arg" in
+    --package) package=1 ;;
+    --build-only) launch=0 ;;
+    --debug) config=Debug ;;
+    --release) config=Release ;;
+    --url=*) NIGHTSHIFT_URL="${arg#--url=}" ;;
+    *) ns_die "usage: scripts/mac [--package] [--build-only] [--debug|--release] [--url=https://...]" ;;
+  esac
+done
+
+url="$(ns_current_url)" || ns_die "no public URL yet: run scripts/up first, or pass --url=https://..."
+ns_check_project
+team="$(ns_dev_team)"
+log="$NS_DATA/xcodebuild-macos-$config.log"
+ns_say "building macOS $config, NIGHTSHIFT_SERVER_URL=$url, team $team"
+ns_say "log: $log"
+started=$(date +%s)
+ns_xcodebuild "$log" -configuration "$config" -destination 'platform=macOS,arch=arm64' -allowProvisioningUpdates \
+  DEVELOPMENT_TEAM="$team" NIGHTSHIFT_DISPLAY_NAME="$NS_PRODUCT" NIGHTSHIFT_SERVER_URL="$url" ARCHS=arm64 ONLY_ACTIVE_ARCH=NO build || ns_die "macOS build failed"
+app="$NS_DERIVED/Build/Products/$config/$NS_PRODUCT.app"
+[ -d "$app" ] || ns_die "build succeeded but $app is missing"
+baked="$(/usr/libexec/PlistBuddy -c 'Print :NightshiftServerURL' "$app/Contents/Info.plist" 2>/dev/null || true)"
+[ "$baked" = "$url" ] || ns_die "Info.plist NightshiftServerURL is '$baked', expected '$url'"
+minos="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$app/Contents/Info.plist" 2>/dev/null || echo '?')"
+ns_ok "built in $(( $(date +%s) - started )) s: $app (server $baked, needs macOS $minos+)"
+
+if [ $package = 0 ]; then
+  [ $launch = 1 ] || exit 0
+  running="$(pgrep -f "$app/Contents/MacOS/" || true)"
+  if [ -n "$running" ]; then
+    ns_say "quitting the previous instance (pid $running)"
+    kill $running 2>/dev/null || true
+    for i in $(seq 1 30); do pgrep -f "$app/Contents/MacOS/" >/dev/null || break; ns_sleep 0.1; done
+  fi
+  open "$app"
+  ns_ok "launched $app"
+  exit 0
+fi
+
+identity="$(security find-identity -v -p codesigning | sed -nE 's/^ *[0-9]+\) ([0-9A-F]{40}) "(Developer ID Application: [^"]+)"$/\1|\2/p' | head -1)"
+[ -n "$identity" ] || ns_die "no Developer ID Application identity in the keychain"
+identity_hash="${identity%%|*}"
+identity_name="${identity#*|}"
+
+stage="$NS_DATA/package"
+rm -rf "$stage"
+mkdir -p "$stage" "$NS_DIST"
+ditto "$app" "$stage/$NS_PRODUCT.app"
+rm -f "$stage/$NS_PRODUCT.app/Contents/embedded.provisionprofile"
+
+entitlements="$stage/entitlements.plist"
+project_entitlements="$NS_ROOT/apple/Nightshift/Nightshift-macOS.entitlements"
+if [ -f "$project_entitlements" ]; then
+  cp "$project_entitlements" "$entitlements"
+else
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict><key>com.apple.security.network.client</key><true/></dict></plist>' >"$entitlements"
+fi
+
+ns_say "signing with $identity_name"
+if ! codesign --force --deep --timestamp --sign "$identity_hash" --entitlements "$entitlements" "$stage/$NS_PRODUCT.app" >"$stage/codesign.log" 2>&1; then
+  ns_warn "timestamped signing failed ($(tail -1 "$stage/codesign.log")); signing without a timestamp"
+  codesign --force --deep --timestamp=none --sign "$identity_hash" --entitlements "$entitlements" "$stage/$NS_PRODUCT.app" || ns_die "codesign failed"
+fi
+codesign --verify --deep --strict "$stage/$NS_PRODUCT.app" || ns_die "signature does not verify"
+ns_ok "signature verifies: $(codesign -dvv "$stage/$NS_PRODUCT.app" 2>&1 | sed -nE 's/^Authority=(Developer ID Application.*)/\1/p')"
+
+zip="$NS_DIST/Nightshift-macOS.zip"
+rm -f "$zip"
+ditto -c -k --sequesterRsrc --keepParent "$stage/$NS_PRODUCT.app" "$zip"
+shasum -a 256 "$zip" | cut -d' ' -f1 >"$zip.sha256"
+ns_ok "package: $zip ($(du -h "$zip" | cut -f1 | tr -d ' '), server $url, macOS $minos+)"
+echo
+printf '%s\n' "  AirDrop ${NS_BOLD}$zip${NS_OFF} to the other Macs. On each one:"
+printf '%s\n' "    1. double-click Nightshift-macOS.zip in Downloads"
+printf '%s\n' "    2. in Terminal:"
+printf '%s\n' "       ${NS_BOLD}xattr -dr com.apple.quarantine ~/Downloads/$NS_PRODUCT.app && open ~/Downloads/$NS_PRODUCT.app${NS_OFF}"
+printf '%s\n' "  (signed with Developer ID, not notarized: without step 2 Gatekeeper says it cannot verify the app;"
+printf '%s\n' "   the GUI alternative is System Settings > Privacy & Security > Open Anyway)"

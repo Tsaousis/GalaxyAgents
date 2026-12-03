@@ -1,0 +1,67 @@
+#!/bin/bash
+source "$(dirname "$0")/lib.sh"
+
+pool_dir="$NS_DATA/pool"
+mkdir -p "$pool_dir"
+kit="$NS_ROOT/apple/NightshiftKit"
+scratch="${NIGHTSHIFT_CLI_SCRATCH:-$NS_DATA/cli-build}"
+
+stop_pool() {
+  local stopped=0 f
+  for f in "$pool_dir"/*.pid; do
+    [ -f "$f" ] || continue
+    if ns_pid_matches "$f" "nightshift-cli"; then
+      kill -TERM "$(cat "$f")" 2>/dev/null || true
+      stopped=$((stopped + 1))
+    fi
+    rm -f "$f"
+  done
+  ns_ok "stopped $stopped pool worker(s)"
+}
+
+case "${1:-}" in
+  stop) stop_pool; exit 0 ;;
+  status)
+    alive=0
+    for f in "$pool_dir"/*.pid; do [ -f "$f" ] && ns_pid_matches "$f" "nightshift-cli" && alive=$((alive + 1)); done
+    ns_say "$alive pool worker(s) running; logs in $pool_dir"
+    exit 0 ;;
+  ''|-h|--help) ns_die "usage: scripts/pool-cli N [--local] [--debug] [-- extra nightshift-cli args, default --no-llm] | scripts/pool-cli stop | scripts/pool-cli status" ;;
+esac
+
+count="$1"; shift
+[[ "$count" =~ ^[0-9]+$ ]] && [ "$count" -ge 1 ] || ns_die "N must be a positive number"
+server="$(ns_current_url || true)"
+extra=()
+config=release
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --local) server="http://localhost:$NS_PORT" ;;
+    --debug) config=debug ;;
+    --) shift; extra=("$@"); break ;;
+    *) ns_die "unknown option $1" ;;
+  esac
+  shift
+done
+[ -n "$server" ] || ns_die "no public URL yet: run scripts/up first, or use --local"
+[ ${#extra[@]} -gt 0 ] || extra=(--no-llm)
+
+ns_say "building nightshift-cli ($config) in $scratch"
+(cd "$kit" && swift build -c "$config" --product nightshift-cli --scratch-path "$scratch" >"$pool_dir/build.log" 2>&1) || {
+  grep -E 'error:' "$pool_dir/build.log" | head -15 >&2
+  ns_die "swift build failed (log $pool_dir/build.log)"
+}
+bin="$(cd "$kit" && swift build -c "$config" --product nightshift-cli --scratch-path "$scratch" --show-bin-path)/nightshift-cli"
+[ -x "$bin" ] || ns_die "built binary not found at $bin"
+
+stop_pool >/dev/null
+host="$(hostname -s)"
+for i in $(seq 1 "$count"); do
+  name="pool-$host-$i"
+  pid="$(ns_detach "$pool_dir/$name.log" "$bin" --server "$server" --name "$name" "${extra[@]}")"
+  echo "$pid" >"$pool_dir/$name.pid"
+done
+ns_sleep 3
+alive=0
+for f in "$pool_dir"/*.pid; do ns_pid_matches "$f" "nightshift-cli" && alive=$((alive + 1)); done
+ns_ok "$alive of $count workers running against $server (args: ${extra[*]}); logs $pool_dir/pool-$host-*.log; stop with scripts/pool-cli stop"

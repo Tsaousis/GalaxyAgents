@@ -1,0 +1,8 @@
+{
+  "name": "nightshift",
+  "private": true,
+  "scripts": {
+    "server": "bun --env-file=.env server/index.ts",
+    "tunnel": "cloudflared tunnel --url http://localhost:8790"
+  }
+}

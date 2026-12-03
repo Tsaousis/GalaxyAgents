@@ -1,0 +1,40 @@
+#!/bin/bash
+source "$(dirname "$0")/lib.sh"
+
+ns_ensure_tunnel
+url="$(cat "$NS_TUNNEL_URL")"
+echo "$url" >"$NS_PUBLIC_URL"
+
+ns_build_web
+
+if ns_server_alive; then
+  if [ "$(cat "$NS_SERVER_URL" 2>/dev/null)" != "$url" ]; then
+    ns_say "server is running with an old PUBLIC_URL; restarting it"
+    ns_stop_server
+    ns_start_server "$url"
+  elif ns_server_healthy; then
+    ns_ok "server already running (pid $(cat "$NS_SERVER_PID")); use scripts/restart-server to pick up code changes"
+  else
+    ns_warn "server pid $(cat "$NS_SERVER_PID") is alive but /api/state does not answer; restarting it"
+    ns_stop_server
+    ns_start_server "$url"
+  fi
+else
+  ns_start_server "$url"
+fi
+
+for attempt in 1 2 3 4 5; do
+  if public_note="$(ns_public_probe "$url" /api/state)"; then break; fi
+  ns_sleep 1
+done
+printf '%s\n' "public $url/api/state: $public_note"
+printf '%s\n' "public $url/join: $(ns_public_probe "$url" /join || true)"
+echo
+ns_qr "$url/join"
+echo
+printf '%s\n' "  ${NS_BOLD}$url${NS_OFF}"
+printf '%s\n' "  join page   $url/join"
+printf '%s\n' "  workers     ${url/https:/wss:}/ws/worker"
+printf '%s\n' "  local       http://localhost:$NS_PORT"
+printf '%s\n' "  server log  tail -f $NS_SERVER_LOG"
+printf '%s\n' "  url file    $NS_PUBLIC_URL"

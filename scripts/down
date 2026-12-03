@@ -1,0 +1,9 @@
+#!/bin/bash
+source "$(dirname "$0")/lib.sh"
+
+ns_stop_server
+if [ "${1:-}" = "--all" ]; then
+  ns_stop_pid "$NS_TUNNEL_PID" "$(ns_tunnel_needle)" "tunnel"
+else
+  if ns_tunnel_alive; then ns_say "tunnel left running at $(cat "$NS_TUNNEL_URL" 2>/dev/null) (scripts/down --all stops it)"; fi
+fi

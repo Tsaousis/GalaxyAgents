@@ -1,0 +1,91 @@
+#!/bin/bash
+source "$(dirname "$0")/lib.sh"
+
+config=Release
+only=""
+for arg in "$@"; do
+  case "$arg" in
+    --release) config=Release ;;
+    --debug) config=Debug ;;
+    --device=*) only="${arg#--device=}" ;;
+    --url=*) NIGHTSHIFT_URL="${arg#--url=}" ;;
+    *) ns_die "usage: scripts/ios [--debug|--release] [--device=<udid or name>] [--url=https://...]" ;;
+  esac
+done
+
+url="$(ns_current_url)" || ns_die "no public URL yet: run scripts/up first, or pass --url=https://..."
+ns_check_project
+team="$(ns_dev_team)"
+[ -n "$team" ] || ns_die "no Apple Development signing identity found on this Mac"
+
+entitlements="$NS_DATA/ios.entitlements"
+project_ios_entitlements="$(sed -nE 's/^[[:space:]]*"?CODE_SIGN_ENTITLEMENTS(\[sdk=iphoneos\*\])?"?:[[:space:]]*"?([^"]+)"?[[:space:]]*$/\2/p' "$NS_ROOT/apple/project.yml" 2>/dev/null | grep -iv 'macos' | head -1 || true)"
+if [ -n "$project_ios_entitlements" ] && [ -f "$NS_ROOT/apple/$project_ios_entitlements" ]; then
+  cp "$NS_ROOT/apple/$project_ios_entitlements" "$entitlements"
+else
+  printf '%s\n' '<?xml version="1.0" encoding="UTF-8"?>' '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' '<plist version="1.0"><dict/></plist>' >"$entitlements"
+fi
+/usr/libexec/PlistBuddy -c 'Print :com.apple.developer.kernel.increased-memory-limit' "$entitlements" >/dev/null 2>&1 ||
+  /usr/libexec/PlistBuddy -c 'Add :com.apple.developer.kernel.increased-memory-limit bool true' "$entitlements" >/dev/null
+
+devjson="$(mktemp -t nsdev)"
+xcrun devicectl list devices --json-output "$devjson" >/dev/null 2>&1 || ns_die "xcrun devicectl list devices failed"
+devices="$(jq -r '.result.devices[] | select(.hardwareProperties.platform == "iOS" and .hardwareProperties.reality != "simulated" and .connectionProperties.pairingState == "paired" and .connectionProperties.tunnelState != "unavailable") | [.hardwareProperties.udid, (.deviceProperties.name | gsub("\t"; " ")), (.deviceProperties.developerModeStatus // "unknown")] | @tsv' "$devjson")"
+unreachable="$(jq -r '.result.devices[] | select(.hardwareProperties.platform == "iOS" and .hardwareProperties.reality != "simulated" and .connectionProperties.tunnelState == "unavailable") | .deviceProperties.name' "$devjson" | paste -sd ',' - | sed 's/,/, /g')"
+rm -f "$devjson"
+if [ -n "$only" ]; then
+  devices="$(printf '%s\n' "$devices" | awk -F '\t' -v want="$only" '$1 == want || $2 == want')"
+fi
+
+bundle_id="$(ns_ios_bundle_id)"
+common=(-configuration "$config" -allowProvisioningUpdates -allowProvisioningDeviceRegistration
+  DEVELOPMENT_TEAM="$team" PRODUCT_BUNDLE_IDENTIFIER="$bundle_id" NIGHTSHIFT_DISPLAY_NAME="$NS_PRODUCT" NIGHTSHIFT_SERVER_URL="$url" CODE_SIGN_ENTITLEMENTS="$entitlements")
+product="$NS_DERIVED/Build/Products/$config-iphoneos/$NS_PRODUCT.app"
+
+if [ -z "$devices" ]; then
+  ns_warn "no reachable iPhone or iPad${unreachable:+ (paired but unreachable: $unreachable)}"
+  ns_say "building for generic/platform=iOS only, to check that the project compiles and signs (team $team, bundle $bundle_id)"
+  log="$NS_DATA/xcodebuild-ios-generic.log"
+  ns_xcodebuild "$log" -destination 'generic/platform=iOS' "${common[@]}" build || ns_die "iOS build failed"
+  ns_ok "iOS build OK: $product (server $(/usr/libexec/PlistBuddy -c 'Print :NightshiftServerURL' "$product/Info.plist" 2>/dev/null))"
+  codesign -d --entitlements - --xml "$product" 2>/dev/null | plutil -p - 2>/dev/null | grep -E 'increased-memory|team-identifier|get-task' || true
+  ns_say "plug in an iPhone or iPad (or put it on the same Wi-Fi with 'Connect via network' enabled in Xcode) and rerun scripts/ios"
+  exit 0
+fi
+
+failures=0
+built_once=0
+while IFS=$'\t' read -r udid name devmode; do
+  [ -n "$udid" ] || continue
+  printf '\n%s\n' "${NS_BOLD}$name${NS_OFF} ($udid)"
+  if [ "$devmode" = "disabled" ]; then
+    ns_warn "Developer Mode is off on $name: Settings > Privacy & Security > Developer Mode, restart, confirm. Skipping."
+    failures=$((failures + 1)); continue
+  fi
+  log="$NS_DATA/xcodebuild-ios-$udid.log"
+  if [ "$built_once" = 1 ] && security cms -D -i "$product/embedded.mobileprovision" 2>/dev/null | plutil -extract ProvisionedDevices json -o - - 2>/dev/null | jq -e --arg u "$udid" 'index($u) != null' >/dev/null 2>&1; then
+    ns_say "already built and provisioned for $name"
+  else
+    ns_say "building $config for $name (team $team, bundle $bundle_id, server $url)"
+    if ! ns_xcodebuild "$log" -destination "id=$udid" "${common[@]}" build; then
+      failures=$((failures + 1)); continue
+    fi
+    built_once=1
+  fi
+  ns_say "installing $bundle_id"
+  if ! xcrun devicectl device install app --device "$udid" "$product" >"$NS_DATA/install-$udid.log" 2>&1; then
+    tail -8 "$NS_DATA/install-$udid.log" >&2
+    ns_warn "install failed on $name (unlocked? trusted this Mac? Developer Mode on?)"
+    failures=$((failures + 1)); continue
+  fi
+  ns_ok "installed on $name"
+  if xcrun devicectl device process launch --device "$udid" --terminate-existing "$bundle_id" >"$NS_DATA/launch-$udid.log" 2>&1; then
+    ns_ok "launched on $name"
+  else
+    tail -6 "$NS_DATA/launch-$udid.log" >&2
+    ns_warn "launch failed on $name: unlock the phone and tap the $NS_PRODUCT icon (if it says 'Untrusted Developer': Settings > General > VPN & Device Management > trust)"
+  fi
+done <<<"$devices"
+
+[ -n "$unreachable" ] && ns_say "not reachable right now: $unreachable"
+[ $failures = 0 ] || ns_die "$failures device(s) failed"

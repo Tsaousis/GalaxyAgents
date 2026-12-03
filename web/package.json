@@ -1,0 +1,8 @@
+{
+  "name": "@nightshift/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts"
+  }
+}
