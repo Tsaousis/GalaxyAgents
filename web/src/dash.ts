@@ -17,6 +17,7 @@ const KINDS: { kind: DeviceKind; label: string; color: string; at: [number, numb
   { kind: "web", label: "Browsers", color: "#c4b5ff", at: [0.8, 0.6] },
   { kind: "cloud", label: "Verda cloud", color: "#49e3b4", at: [0.5, 0.74] },
 ];
+const CORE_Y = 0.42;
 const kindInfo = (k: DeviceKind) => KINDS.find((x) => x.kind === k) ?? KINDS[3]!;
 
 let state: Snapshot | null = null;
@@ -234,9 +235,8 @@ function markdown(md: string): string {
 // ---------- galaxy ----------
 const sky = new Sky($("sky") as unknown as HTMLCanvasElement, () => {
   const r = $("galaxy").getBoundingClientRect();
-  return { starX: r.left + r.width / 2, starY: r.top + r.height / 2, horizonFromBottom: 0.07, shade: 0 };
+  return { starX: r.left + r.width / 2, starY: r.top + r.height * CORE_Y, horizonFromBottom: 0.07, shade: 0 };
 });
-sky.setStarHalo(false);
 const canvas = $("galaxy") as unknown as HTMLCanvasElement;
 const ctx = canvas.getContext("2d")!;
 const textCanvas = $("galaxy-text") as unknown as HTMLCanvasElement;
@@ -364,7 +364,7 @@ function draw(now: number) {
   const online = layout(w, h);
   const task = currentTask();
   const cx = w / 2;
-  const cy = h / 2;
+  const cy = h * CORE_Y;
   const thinking = !!task && (task.state === "planning" || task.state === "synthesizing");
   const working = online.some((d) => d.currentJobId);
   sky.setBusy(thinking || working);
@@ -392,6 +392,14 @@ function draw(now: number) {
       if (f.glow > 0.4) block(Math.round(ccx + (tx - ccx) * q), Math.round(ccy + (ty - ccy) * q), 2, pack("#f4f8ff"));
     }
   }
+
+  // The central star is the orchestrator that dispatches work to the device pool.
+  if (thinking) {
+    const phase = Math.floor(t * 6) % 6;
+    ring(ccx, ccy, 14 + phase * 3, 0.9 - phase * 0.13, pack("#9fc4ff"));
+  }
+  label("ORCHESTRATOR", cx, cy + 52, "#f4f8ff", `700 13px ${MONO}`);
+  label(task ? task.state : "idle", cx, cy + 68, "rgba(244,248,255,.6)", `12px ${MONO}`);
 
   // stars
   for (const d of online) {
