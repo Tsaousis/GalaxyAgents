@@ -1,14 +1,50 @@
 # GalaxyAgents
 
-A marketplace for idle consumer devices. Macs, iPhones, iPads and browser tabs join a pool over a WebSocket. Businesses and agents send a task in plain language over HTTP and pay per verified job. A Claude orchestrator turns each task into rounds of small typed jobs. The coordinator sends only work that is cheaper to check than to do, checks every result before anyone is paid, and writes the answer from accepted results only.
+GalaxyAgents turns idle phones, Macs, browser tabs, GPUs and cloud workers into a verified distributed AI network. Organizations submit one prompt through the HTTP API or connect an MCP-compatible agent such as Claude; the coordinator plans the work, dispatches typed jobs to suitable devices, verifies every result, settles credits, and returns one sourced answer. The dashboard is an optional observability and presentation layer.
 
-Everything in this repository was written during the event on 3 December 2026. Protocol and module details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). Organizations can submit prompts programmatically through the versioned HTTP API in [docs/API.md](docs/API.md).
+Everything in this repository was built during the event on 3 December 2026. Protocol and module details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), the organization API is in [docs/API.md](docs/API.md), and the MCP integration is in [docs/MCP.md](docs/MCP.md).
+
+## What is included
+
+- **Organization API.** `POST /api/v1/tasks`, task polling and listing, optional synchronous waits, bearer or API-key authentication, CORS, idempotency, per-key rate limiting, stable JSON errors, and a served OpenAPI 3.1 contract.
+- **MCP server.** Five stdio tools for Claude and other MCP clients: `run_prompt`, `submit_task`, `get_task`, `list_tasks`, and `list_compute`.
+- **Distributed workers.** Native Apple workers, browser WebGPU workers, cross-platform Ollama/Qwen workers, and Verda as an optional cloud fallback.
+- **Verified execution.** GPU redundancy and reputation, source-quote verification for web work, lease isolation, accepted-result-only synthesis, and payment only for accepted work.
+- **Creem billing.** Credit packs and checkout, customer wallets, usage meters, idempotent settlement, platform fees, signed webhooks, and contributor earnings and internal payouts.
+- **Live dashboard.** An Avalanche-inspired open-stage `/dash` view with a central orchestrator, device stars and beams, hardware cards, safe live activity, verification, costs, earnings, and the final answer.
+- **Promotional experience.** A portrait phone earnings loop with proportional credits and euros, plus scripts for rendering the committed MP4 and preview.
+
+## Partner and technology stack
+
+| Technology | Role |
+|---|---|
+| Anthropic Claude | Acceptable-use gate, general planning, task decomposition, and final synthesis |
+| Keenable | Coordinator-side search and page fetch; workers never receive its API key |
+| Ollama + Qwen | Local `read` and `research` inference on cross-platform workers |
+| Verda + DeepSeek | Fast, optional cloud fallback when the device pool cannot finish a web job |
+| Creem | Credit products, checkout, tax/VAT handling, customer wallets, metering, settlement, platform fees, and contributor earnings |
+| Model Context Protocol | Connects Claude and other compatible agents through five GalaxyAgents tools |
+| Bun, TypeScript, SQLite, WebSockets | Coordinator, API, ledger, workers, and realtime state |
+| WebGPU, WGSL, Metal, naga | Sandboxed GPU jobs in browsers and Apple apps |
+| Cloudflare Tunnel | Temporary public access for live demos and remote devices |
+
+## Interfaces
+
+| Interface | Purpose |
+|---|---|
+| `POST /api/v1/tasks` | Production-facing task submission |
+| `GET /api/v1/tasks/:id` | Poll status, jobs, devices, verification, costs, and final answer |
+| `GET /api/v1/openapi.json` | Machine-readable OpenAPI 3.1 contract |
+| `mcp/` | Stdio MCP adapter for agents such as Claude |
+| `/dash` | Optional live mission-control dashboard |
+| `/join` | Browser WebGPU worker |
+| `/api/billing/*` | Creem-backed packs, wallet, checkout, webhook, settlement, and payout routes |
 
 ## Flow
 
 ```
-requester: HTTP API, or the Mac / iPhone app
-  │  POST /api/tasks { prompt }
+requester: organization API, MCP, dashboard, or the Mac / iPhone app
+  │  POST /api/v1/tasks { prompt }
   ▼
 coordinator  server/coordinator.ts  (Bun, SQLite ledger)
   │  round 0: acceptable-use gate
@@ -137,7 +173,8 @@ In round 0 the orchestrator classifies the task as part of its structured plan (
 | Path | What |
 |---|---|
 | `shared/protocol.ts` | Wire protocol and shared types, mirrored in Swift in `NightshiftCore/Models.swift` |
-| `server/coordinator.ts` | WebSocket hub, scheduler, leases, backups, verification calls, ledger, Keenable proxy, HTTP routes |
+| `server/coordinator.ts` | WebSocket hub, scheduler, leases, backups, verification calls, ledger, Keenable proxy, and legacy dashboard routes |
+| `server/api/v1.ts` | Versioned organization API: auth, CORS, task submission, polling, waits, idempotency, rate limits, and OpenAPI |
 | `server/verify.ts` | GPU agreement and quote checking |
 | `server/pricing.ts` | Prices and splits |
 | `server/keenable.ts` | Keenable client and cache |
@@ -147,7 +184,10 @@ In round 0 the orchestrator classifies the task as part of its structured plan (
 | `server/gpu/` | WGSL check and translation (`index.ts`), Rust translator source (`translator/`) |
 | `server/kernels/` | Picture kernels for image tiles; `harness/` renders tiles locally with Metal for testing |
 | `server/e2e.ts`, `server/sim.ts` | End-to-end test with simulated devices |
-| `web/` | The `/join` page: WebGPU kernel runner (`gpu.ts`) and the live sky (`src/`), built to `web/dist` |
+| `web/` | `/join`, the Avalanche-inspired `/dash`, and the phone promo, built to `web/dist` |
+| `mcp/` | Stdio MCP server and coordinator client for Claude and other compatible agents |
+| `docs/openapi.json` | OpenAPI 3.1 contract, also served at `/api/v1/openapi.json` |
+| `scripts/render-promo.py` | Renders the portrait credits-and-euros promo video |
 | `apple/NightshiftKit/` | Swift package: protocol client, Metal kernel runner, Mirai and Apple model engines, sky renderer, `nightshift-cli` headless worker |
 | `apple/Nightshift/`, `apple/project.yml` | SwiftUI app for macOS, iOS and iPadOS (XcodeGen project) |
 | `scripts/` | Start, stop, build and install scripts, and `check-publish` |
@@ -167,6 +207,9 @@ cp .env.example .env
 | `SEED_WALLET_MICROS` | optional: start the requester wallet with this many credits (otherwise top up first) |
 | `CREEM_API_KEY`, `CREEM_WEBHOOK_SECRET` | optional: Creem test-mode key; without it the local ledger is used alone |
 | `VERDA_API_KEY` | optional: the guaranteed tier |
+| `API_KEYS` | optional but recommended on public servers: comma-separated bearer/API keys for `/api/v1` |
+| `API_CORS_ORIGINS` | optional: comma-separated browser origins allowed to call `/api/v1` |
+| `GPU_LEASE_MS`, `READ_LEASE_MS`, `RESEARCH_LEASE_MS` | optional: per-job lease deadlines |
 | `PORT`, `PUBLIC_URL`, `DB_PATH` | optional: defaults are 8790, `http://localhost:8790`, `data/nightshift.sqlite` |
 | `NIGHTSHIFT_HOSTNAME`, `NIGHTSHIFT_TUNNEL_NAME` | optional: a named Cloudflare tunnel; otherwise a random quick-tunnel URL |
 | `NIGHTSHIFT_TEAM`, `NIGHTSHIFT_IOS_BUNDLE_ID` | optional: Apple team id and bundle id for device builds; by default the first Apple Development identity in the keychain is used |
@@ -188,13 +231,28 @@ mkdir -p server/gpu/bin && cp server/gpu/translator/target/release/nightshift-wg
 bun run server        # bun --env-file=.env server/index.ts
 ```
 
-Open `http://localhost:8790/join` in a browser with WebGPU to lend that tab's GPU. To submit a task:
+Open `http://localhost:8790/dash` for the live dashboard, or `http://localhost:8790/join` in a browser with WebGPU to lend that tab's GPU. To submit through the versioned organization API:
 
 ```sh
-curl -s localhost:8790/api/tasks -H 'content-type: application/json' -d '{"prompt":"..."}'
+curl -sS -X POST localhost:8790/api/v1/tasks \
+  -H 'content-type: application/json' \
+  -H 'authorization: Bearer <key>' \
+  -H 'idempotency-key: <unique-key>' \
+  -d '{"prompt":"Compare Helsinki, Stockholm and Oslo by population."}'
 ```
 
-`GET /api/tasks/<id>` returns the task's progress and answer.
+`GET /api/v1/tasks/<id>` returns its progress, jobs, devices, verification, costs, and final answer. Leave out the authorization header when `API_KEYS` is empty. Add `?wait=60` to submit or poll with a bounded synchronous wait.
+
+**MCP server:**
+
+```sh
+cd mcp
+npm install
+npm run build
+GALAXY_AGENTS_URL=http://localhost:8790 node dist/src/index.js
+```
+
+See [docs/MCP.md](docs/MCP.md) for Claude Code and Claude Desktop configuration.
 
 **Mac app.** This builds the app with the current public URL and launches it:
 
@@ -220,6 +278,8 @@ scripts/pool-cli 4
 
 ```sh
 bun --env-file=.env server/e2e.ts
+bun test server/api
+(cd mcp && npm test)
 ```
 
 This uses simulated devices, a stand-in kernel toolchain and cloud runner, and real Keenable. On 3 December it ran 115 checks in 19 s and passed, with `CREEM_API_KEY` empty. `bun server/gpu/smoke.ts` exercises the real translator. `bun --env-file=.env server/creem/smoke.ts` runs against Creem test mode.
@@ -238,7 +298,7 @@ git clone https://github.com/Tsaousis/GalaxyAgents && cd GalaxyAgents && bun ins
 bun worker/local.ts --server https://<coordinator> --name "My MacBook" --model qwen2.5:7b
 ```
 
-Options: `--tier small|medium` overrides the tier guessed from the model name, and `--llm URL` points at any other OpenAI-compatible server. For local workers to keep their jobs, start the coordinator with `BACKUP_AFTER_MS=60000 VERDA_AFTER_MS=15000`, so Verda does not take over after 5 s.
+Options: `--tier small|medium` overrides the tier guessed from the model name, `--llm URL` points at any other OpenAI-compatible server, and `--timeout MS` overrides the local inference deadline. For local workers to keep their jobs, give `BACKUP_AFTER_MS`, `VERDA_AFTER_MS`, `READ_LEASE_MS`, and `RESEARCH_LEASE_MS` enough time for the selected local model and hardware.
 
 ## What is real and what is not
 
