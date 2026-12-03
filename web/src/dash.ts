@@ -408,7 +408,10 @@ function draw(now: number) {
     const y = cell(f.y);
     const rad = (4.4 + 3.2 * f.glow + 3 * f.flare) * big * birth;
     if (age < 1.6) ring(x, y, (age * 40) / dotCssPx, 1 - age / 1.6, col);
-    halo(x, y, (rad * (4 + 5 * f.glow + 8 * f.flare)) / dotCssPx, (0.35 + 0.6 * f.glow + 0.7 * f.flare) * twinkle, f.bad > 0.1 ? pack("#ff7a8a") : col);
+    const outline = Math.max(6, Math.round((rad * 2.3) / dotCssPx));
+    halo(x, y, outline + 3, 0.72, pack("#050a24"));
+    ring(x, y, outline, 1, pack("#f4f8ff"));
+    halo(x, y, (rad * (4 + 5 * f.glow + 8 * f.flare)) / dotCssPx, (0.5 + 0.6 * f.glow + 0.7 * f.flare) * twinkle, f.bad > 0.1 ? pack("#ff7a8a") : col);
     block(x, y, Math.max(1, Math.round((rad / dotCssPx) * 1.4)), pack("#f4f8ff"));
     if (f.glow > 0.3 || f.flare > 0.1) spikes(x, y, Math.round((rad * 4) / dotCssPx), Math.max(f.glow, f.flare), pack("#f4f8ff"));
     if (d.id === cardId()) {

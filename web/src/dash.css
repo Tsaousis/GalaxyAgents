@@ -218,7 +218,7 @@ main.pointing { cursor: pointer; }
   left: 0;
   top: 0;
   z-index: 4;
-  width: 280px;
+  width: min(320px, calc(100% - 24px));
   padding: 12px 14px 12px;
   font-size: 13px;
   line-height: 17px;
@@ -230,7 +230,7 @@ main.pointing { cursor: pointer; }
 .device.pinned { pointer-events: auto; box-shadow: 6px 6px 0 rgba(5, 10, 36, 0.7), 0 0 0 2px var(--c, var(--ice)); }
 @keyframes pop { from { opacity: 0; } to { opacity: 1; } }
 .dc-top { display: flex; align-items: center; gap: 8px; }
-.dc-top b { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--display); font-style: italic; font-weight: 800; font-stretch: 125%; font-size: 16px; letter-spacing: 0.03em; color: var(--snow); }
+.dc-top b { flex: 1; min-width: 112px; white-space: normal; font-family: var(--display); font-style: italic; font-weight: 800; font-stretch: 125%; font-size: 16px; letter-spacing: 0.03em; color: var(--snow); }
 .dc-state { display: flex; align-items: center; gap: 6px; font-style: normal; font-family: var(--numbers); font-size: 11px; letter-spacing: 0.04em; color: var(--pale); }
 .dc-state i { width: 6px; height: 6px; background: currentColor; }
 .dc-state.working { color: var(--warm); } .dc-state.working i { animation: blink 0.8s steps(2, end) infinite; }
