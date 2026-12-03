@@ -17,7 +17,6 @@ const KINDS: { kind: DeviceKind; label: string; color: string; at: [number, numb
   { kind: "web", label: "Browsers", color: "#c4b5ff", at: [0.8, 0.6] },
   { kind: "cloud", label: "Verda cloud", color: "#49e3b4", at: [0.5, 0.74] },
 ];
-const CORE_Y = 0.42;
 const kindInfo = (k: DeviceKind) => KINDS.find((x) => x.kind === k) ?? KINDS[3]!;
 
 let state: Snapshot | null = null;
@@ -235,8 +234,9 @@ function markdown(md: string): string {
 // ---------- galaxy ----------
 const sky = new Sky($("sky") as unknown as HTMLCanvasElement, () => {
   const r = $("galaxy").getBoundingClientRect();
-  return { starX: r.left + r.width / 2, starY: r.top + r.height * CORE_Y, horizonFromBottom: 0.07, shade: 0 };
+  return { starX: r.left + r.width / 2, starY: r.top + r.height / 2, horizonFromBottom: 0.07, shade: 0 };
 });
+sky.setStarHalo(false);
 const canvas = $("galaxy") as unknown as HTMLCanvasElement;
 const ctx = canvas.getContext("2d")!;
 const textCanvas = $("galaxy-text") as unknown as HTMLCanvasElement;
@@ -252,18 +252,25 @@ function fxOf(id: string): Fx {
 }
 
 function layout(w: number, h: number) {
-  const online = (state?.devices ?? []).filter((d) => d.online);
-  const scale = Math.min(w, h) / 620;
-  for (const k of KINDS) {
-    const group = online.filter((d) => d.caps.kind === k.kind).sort((a, b) => a.joinedAt - b.joinedAt);
-    group.forEach((d, i) => {
-      const f = fxOf(d.id);
-      const r = i === 0 ? 0 : (16 + 15 * Math.sqrt(i)) * scale;
-      const a = i * 2.39996 + k.at[0] * 7;
-      f.x = k.at[0] * w + Math.cos(a) * r;
-      f.y = k.at[1] * h + Math.sin(a) * r * 0.8;
-    });
-  }
+  const online = (state?.devices ?? [])
+    .filter((d) => d.online)
+    .sort((a, b) => a.caps.name.localeCompare(b.caps.name));
+  const slots: [number, number][] = [
+    [0.18, 0.22],
+    [0.82, 0.24],
+    [0.2, 0.72],
+    [0.8, 0.7],
+    [0.5, 0.16],
+    [0.5, 0.8],
+    [0.14, 0.47],
+    [0.86, 0.48],
+  ];
+  online.forEach((d, i) => {
+    const f = fxOf(d.id);
+    const slot = slots[i] ?? [0.5 + 0.38 * Math.cos(i * 2.39996), 0.48 + 0.32 * Math.sin(i * 2.39996)];
+    f.x = slot[0] * w;
+    f.y = slot[1] * h;
+  });
   return online;
 }
 
@@ -330,8 +337,6 @@ function label(text: string, x: number, y: number, color: string, font: string, 
 }
 
 const MONO = "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, \"Roboto Mono\", monospace";
-const WORDS = "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", system-ui, \"Segoe UI\", Roboto, sans-serif";
-
 function draw(now: number) {
   sky.tick(now);
   const w = canvas.clientWidth;
@@ -359,7 +364,7 @@ function draw(now: number) {
   const online = layout(w, h);
   const task = currentTask();
   const cx = w / 2;
-  const cy = h * CORE_Y;
+  const cy = h / 2;
   const thinking = !!task && (task.state === "planning" || task.state === "synthesizing");
   const working = online.some((d) => d.currentJobId);
   sky.setBusy(thinking || working);
@@ -369,8 +374,10 @@ function draw(now: number) {
   const ccy = cell(cy);
   for (const d of online) {
     const f = fxOf(d.id);
-    f.glow += ((d.currentJobId ? 1 : 0) - f.glow) * 0.08;
-    if (f.glow < 0.02) continue;
+    const selected = d.id === cardId();
+    const glowTarget = selected ? 1.5 : d.currentJobId ? 1 : 0;
+    f.glow += (glowTarget - f.glow) * 0.12;
+    if (!d.currentJobId || f.glow < 0.02) continue;
     const col = pack(kindInfo(d.caps.kind).color);
     const tx = cell(f.x);
     const ty = cell(f.y);
@@ -386,14 +393,6 @@ function draw(now: number) {
     }
   }
 
-  // orchestrator core: the sky draws the star; add a stepped pulse ring while thinking
-  if (thinking) {
-    const phase = Math.floor(t * 6) % 6;
-    ring(ccx, ccy, 14 + phase * 3, 0.9 - phase * 0.13, pack("#9fc4ff"));
-  }
-  label("ORCHESTRATOR", cx, cy + 52, "#f4f8ff", `700 13px ${MONO}`);
-  label(task ? task.state : "idle", cx, cy + 68, "rgba(244,248,255,.6)", `12px ${MONO}`);
-
   // stars
   for (const d of online) {
     const f = fxOf(d.id);
@@ -403,11 +402,11 @@ function draw(now: number) {
     const birth = Math.min(1, age / 0.8);
     f.flare *= 0.965;
     f.bad *= 0.96;
-    const big = d.caps.kind === "cloud" ? 1.8 : d.caps.kind === "mac" ? 1.25 : 1;
+    const big = d.caps.kind === "cloud" ? 1.55 : 1.3;
     const twinkle = Math.floor(t * 4 + (d.joinedAt % 7)) % 5 === 0 ? 0.7 : 1;
     const x = cell(f.x);
     const y = cell(f.y);
-    const rad = (2.6 + 2.6 * f.glow + 3 * f.flare) * big * birth;
+    const rad = (4.4 + 3.2 * f.glow + 3 * f.flare) * big * birth;
     if (age < 1.6) ring(x, y, (age * 40) / dotCssPx, 1 - age / 1.6, col);
     halo(x, y, (rad * (4 + 5 * f.glow + 8 * f.flare)) / dotCssPx, (0.35 + 0.6 * f.glow + 0.7 * f.flare) * twinkle, f.bad > 0.1 ? pack("#ff7a8a") : col);
     block(x, y, Math.max(1, Math.round((rad / dotCssPx) * 1.4)), pack("#f4f8ff"));
@@ -419,8 +418,6 @@ function draw(now: number) {
       }
     }
     label(devName(d, d.id).slice(0, 28), f.x, f.y + rad + 16, color, `11px ${MONO}`, 0.6 + 0.4 * f.glow);
-    const job = d.currentJobId ? jobById.get(d.currentJobId) : undefined;
-    if (job && f.glow > 0.2) label(`▸ ${job.title.slice(0, 34)}`, f.x, f.y - rad - 12, "#ffe7a6", `600 12px ${WORDS}`, f.glow);
   }
 
   for (let i = floats.length - 1; i >= 0; i--) {
@@ -536,7 +533,7 @@ function starAt(e: PointerEvent): string {
   const x = e.clientX - r.left;
   const y = e.clientY - r.top;
   let best = "";
-  let bestD = 26;
+  let bestD = 36;
   for (const d of state?.devices ?? []) {
     if (!d.online) continue;
     const f = fx.get(d.id);
