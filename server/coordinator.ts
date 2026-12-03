@@ -1759,6 +1759,7 @@ export function startCoordinator(opts: CoordinatorOptions): Coordinator {
   function serveStatic(pathname: string): Response | null {
     let rel = pathname;
     if (rel === "/join" || rel === "/join/") rel = "/index.html";
+    else if (rel === "/dash" || rel === "/dash/") rel = "/dash.html";
     else if (rel.startsWith("/join/")) rel = rel.slice(5);
     const target = normalize(join(distRoot, decodeURIComponent(rel)));
     if (!target.startsWith(distRoot)) return null;

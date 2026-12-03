@@ -4,5 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "bun build.ts"
+  },
+  "dependencies": {
+    "qrcode-generator": "1.4.4"
   }
 }

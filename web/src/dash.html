@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="only dark">
+<meta name="robots" content="noindex">
+<title>{{PRODUCT_NAME}} · mission control</title>
+<link rel="icon" href="data:,">
+<style></style>
+</head>
+<body>
+<header>
+  <div class="brand"><b>{{PRODUCT_NAME}}</b><span>mission control</span></div>
+  <div id="stats" class="stats"></div>
+  <div class="join"><div><span>join the pool</span><b id="join-url"></b></div><div id="qr" class="qr"></div></div>
+</header>
+<aside id="left">
+  <form id="ask">
+    <textarea id="prompt-input" rows="2" placeholder="Ask the pool anything…" spellcheck="false"></textarea>
+    <button type="submit">Run</button>
+  </form>
+  <div id="ask-error" class="error"></div>
+  <section class="card query"><div class="label">User query</div><div id="prompt" class="prompt">waiting for a question</div></section>
+  <section class="card"><div class="label">Orchestrator <span id="orch-model"></span></div><ol id="steps" class="steps"></ol></section>
+  <section class="card grow"><div class="label">Thinking</div><ol id="notes" class="notes"></ol></section>
+  <section class="card"><div class="label">list_compute()</div><pre id="compute" class="compute"></pre></section>
+</aside>
+<main>
+  <canvas id="galaxy"></canvas>
+  <div id="answer" class="answer"></div>
+</main>
+<aside id="right">
+  <section class="card grow"><div class="label">Subtasks <span id="job-count"></span></div><div id="jobs" class="jobs"></div></section>
+  <section class="card"><div class="label">Money</div><div id="money" class="money"></div></section>
+</aside>
+<script type="module"></script>
+</body>
+</html>
