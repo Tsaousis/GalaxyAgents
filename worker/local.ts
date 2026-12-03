@@ -29,9 +29,18 @@ const platformLabel = arg("platform") ?? `${platform() === "darwin" ? "macOS" : 
 const reportedCores = arg("cores") === undefined ? cpus().length : Number(arg("cores"));
 const reportedRamGb = arg("ram") === undefined ? Math.round(totalmem() / 2 ** 30) : Number(arg("ram"));
 const llmTimeoutMs = Number(arg("timeout", process.env.LLM_TIMEOUT_MS ?? "120000")) || 120_000;
+const llmMaxTokens = Number(arg("max-tokens", process.env.LLM_MAX_TOKENS ?? "")) || undefined;
 const deviceId = `local-${createHash("sha256").update(`${hostname()}|${name}`).digest("hex").slice(0, 16)}`;
 
-const llm = createVerdaInference({ apiKey: "local", model, fallbackModel: model, baseUrl: llmBase, timeoutMs: llmTimeoutMs, hedgeAfterMs: 1e9 });
+const llm = createVerdaInference({
+  apiKey: "local",
+  model,
+  fallbackModel: model,
+  baseUrl: llmBase,
+  timeoutMs: llmTimeoutMs,
+  hedgeAfterMs: 1e9,
+  maxTokensCap: llmMaxTokens,
+});
 let tokPerSec = 20;
 
 const caps = (): Capabilities => ({

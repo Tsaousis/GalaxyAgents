@@ -298,7 +298,7 @@ git clone https://github.com/Tsaousis/GalaxyAgents && cd GalaxyAgents && bun ins
 bun worker/local.ts --server https://<coordinator> --name "My MacBook" --model qwen2.5:7b
 ```
 
-Options: `--tier small|medium` overrides the tier guessed from the model name, `--llm URL` points at any other OpenAI-compatible server, and `--timeout MS` overrides the local inference deadline. For local workers to keep their jobs, give `BACKUP_AFTER_MS`, `VERDA_AFTER_MS`, `READ_LEASE_MS`, and `RESEARCH_LEASE_MS` enough time for the selected local model and hardware.
+Options: `--tier small|medium` overrides the tier guessed from the model name, `--llm URL` points at any other OpenAI-compatible server, `--timeout MS` overrides the local inference deadline, and `--max-tokens N` caps a local response for constrained demo hardware. For local workers to keep their jobs, give `BACKUP_AFTER_MS`, `VERDA_AFTER_MS`, `READ_LEASE_MS`, and `RESEARCH_LEASE_MS` enough time for the selected local model and hardware.
 
 ## What is real and what is not
 

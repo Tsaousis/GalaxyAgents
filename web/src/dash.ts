@@ -505,7 +505,7 @@ function renderCard() {
   let work = `<div class="dc-idle">${word === "away" ? "away from the pool" : "ready for a subtask"}</div>`;
   if (job) {
     const a = job.attempts.find((x) => x.deviceId === d.id);
-    const ms = a?.metrics?.ms ?? (a && a.state === "running" ? (state?.now ?? Date.now()) - a.startedAt : undefined);
+    const ms = a?.metrics?.ms ?? (a && a.state === "running" ? Date.now() - a.startedAt : undefined);
     const ver = job.verification
       ? `<div class="why">${job.verification.ok ? "✓" : "✗"} ${esc(job.verification.method)}: ${esc(job.verification.detail.slice(0, 90))}</div>`
       : "";

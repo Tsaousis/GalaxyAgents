@@ -66,6 +66,7 @@ export function createVerdaInference(opts: {
   baseUrl?: string;
   timeoutMs?: number;
   hedgeAfterMs?: number;
+  maxTokensCap?: number;
 }): VerdaInference {
   const base = opts.baseUrl ?? VERDA_INFERENCE_BASE;
   const fallback = opts.fallbackModel ?? VERDA_FALLBACK_MODEL;
@@ -77,7 +78,7 @@ export function createVerdaInference(opts: {
     const out: Record<string, unknown> = {
       model,
       temperature: 0,
-      max_tokens: req.maxTokens + verdaModelTokenAllowance(model),
+      max_tokens: Math.min(req.maxTokens + verdaModelTokenAllowance(model), opts.maxTokensCap ?? Number.POSITIVE_INFINITY),
       messages: [
         { role: "system", content: req.system },
         { role: "user", content: req.user },
