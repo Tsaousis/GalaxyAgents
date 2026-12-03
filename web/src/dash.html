@@ -10,30 +10,27 @@
 <style></style>
 </head>
 <body>
+<canvas id="sky" aria-hidden="true"></canvas>
 <header>
   <div class="brand"><b>{{PRODUCT_NAME}}</b><span>mission control</span></div>
-  <div id="stats" class="stats"></div>
   <div class="join"><div><span>join the pool</span><b id="join-url"></b></div><div id="qr" class="qr"></div></div>
 </header>
-<aside id="left">
-  <form id="ask">
-    <textarea id="prompt-input" rows="2" placeholder="Ask the pool anything…" spellcheck="false"></textarea>
-    <button type="submit">Run</button>
+<section id="chat" class="chat">
+  <div id="thread" class="thread" aria-live="polite"></div>
+  <form id="ask" class="ask">
+    <div class="ask-line">
+      <textarea id="prompt-input" rows="1" placeholder="Ask the pool" spellcheck="false" aria-label="Ask the pool"></textarea>
+      <button id="ask-send" type="submit">run</button>
+    </div>
+    <div class="ask-foot"><span id="wallet"></span><span>return to send · shift+return for a new line</span></div>
+    <div id="ask-error" class="error"></div>
   </form>
-  <div id="ask-error" class="error"></div>
-  <section class="card query"><div class="label">User query</div><div id="prompt" class="prompt">waiting for a question</div></section>
-  <section class="card"><div class="label">Orchestrator <span id="orch-model"></span></div><ol id="steps" class="steps"></ol></section>
-  <section class="card grow"><div class="label">Thinking</div><ol id="notes" class="notes"></ol></section>
-  <section class="card"><div class="label">list_compute()</div><pre id="compute" class="compute"></pre></section>
-</aside>
-<main>
-  <canvas id="galaxy"></canvas>
-  <div id="answer" class="answer"></div>
+</section>
+<main id="stage">
+  <canvas id="galaxy" aria-hidden="true"></canvas>
+  <canvas id="galaxy-text" aria-hidden="true"></canvas>
+  <div id="device-card" class="device" hidden></div>
 </main>
-<aside id="right">
-  <section class="card grow"><div class="label">Subtasks <span id="job-count"></span></div><div id="jobs" class="jobs"></div></section>
-  <section class="card"><div class="label">Money</div><div id="money" class="money"></div></section>
-</aside>
 <script type="module"></script>
 </body>
 </html>

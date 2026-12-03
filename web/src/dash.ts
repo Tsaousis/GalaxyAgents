@@ -1,4 +1,7 @@
 import qrcode from "qrcode-generator";
+import { PRODUCT_NAME } from "./brand";
+import { Sky } from "./sky";
+import { dotCssPx, threshold } from "./stipple";
 import type { DashEvent, DeviceKind, DeviceView, JobView, Requirements, ServerToDash, Snapshot, TaskView } from "../../shared/protocol";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -8,12 +11,13 @@ const usd = (micros: number) => `$${(micros / 1e6).toFixed(micros < 1e5 ? 4 : 2)
 const clock = (t: number) => new Date(t).toTimeString().slice(0, 8);
 
 const KINDS: { kind: DeviceKind; label: string; color: string; at: [number, number] }[] = [
-  { kind: "iphone", label: "iPhones", color: "#9fc4ff", at: [0.24, 0.27] },
-  { kind: "ipad", label: "iPads", color: "#c9fff0", at: [0.76, 0.27] },
-  { kind: "mac", label: "MacBooks", color: "#ffe7a6", at: [0.22, 0.72] },
-  { kind: "web", label: "Browsers", color: "#c4b5ff", at: [0.78, 0.72] },
-  { kind: "cloud", label: "Verda cloud", color: "#49e3b4", at: [0.5, 0.86] },
+  { kind: "iphone", label: "iPhones", color: "#9fc4ff", at: [0.22, 0.22] },
+  { kind: "ipad", label: "iPads", color: "#c9fff0", at: [0.78, 0.22] },
+  { kind: "mac", label: "MacBooks", color: "#ffe7a6", at: [0.2, 0.6] },
+  { kind: "web", label: "Browsers", color: "#c4b5ff", at: [0.8, 0.6] },
+  { kind: "cloud", label: "Verda cloud", color: "#49e3b4", at: [0.5, 0.74] },
 ];
+const CORE_Y = 0.42;
 const kindInfo = (k: DeviceKind) => KINDS.find((x) => x.kind === k) ?? KINDS[3]!;
 
 let state: Snapshot | null = null;
@@ -48,15 +52,6 @@ function currentTask(): TaskView | undefined {
 // ---------- header ----------
 let qrFor = "";
 function renderHeader(s: Snapshot) {
-  const online = s.devices.filter((d) => d.online);
-  const busy = online.filter((d) => d.currentJobId).length;
-  const parts = KINDS.map((k) => [k.label, online.filter((d) => d.caps.kind === k.kind).length] as const)
-    .filter(([, n]) => n > 0)
-    .map(([l, n]) => `<span><b>${n}</b>${l}</span>`);
-  $("stats").innerHTML =
-    `<span><b>${online.length}</b>online</span><span class="hot"><b>${busy}</b>working</span>` +
-    parts.join("") +
-    `<span><b>${s.totals.jobsAccepted}</b>verified</span><span class="hot"><b>${credits(s.totals.paidToProvidersMicros)}</b>credits paid</span>`;
   const url = `${(s.publicUrl || location.origin).replace(/\/$/, "")}/join`;
   if (url !== qrFor) {
     qrFor = url;
@@ -68,105 +63,147 @@ function renderHeader(s: Snapshot) {
   }
 }
 
-// ---------- left: orchestrator ----------
-const STEPS = ["Understand the request", "Think & plan", "list_compute()", "Choose compute", "Run subtasks", "Verify results", "Write the answer"];
-let notesTask = "";
-let notesShown = 0;
+// ---------- chat: query, live activity, answer ----------
+type Act = { t: number; tool: string; text: string; cls?: string };
+const expanded = new Set<string>();
+let lastTaskId = "";
 
-function stepIndex(t: TaskView): { at: number; finished: boolean } {
-  if (t.state === "done" || t.state === "failed") return { at: STEPS.length, finished: true };
-  if (t.state === "synthesizing") return { at: 6, finished: false };
-  const jobs = t.jobs;
-  if (!jobs.length) return { at: t.notes.length ? 1 : 0, finished: false };
-  const assigned = jobs.some((j) => j.attempts.length);
-  if (!assigned) return { at: 3, finished: false };
-  const open = jobs.some((j) => j.state === "running" || j.state === "queued");
-  if (open) return { at: 4, finished: false };
-  if (jobs.some((j) => j.state === "verifying")) return { at: 5, finished: false };
-  return { at: t.state === "planning" ? 1 : 5, finished: false };
+function toolOf(text: string): string {
+  if (/^planning with/i.test(text)) return "plan";
+  if (/search/i.test(text)) return "keenable.search";
+  if (/\bread|pages?\b|fetch|time machine|forecast/i.test(text)) return "keenable.fetch";
+  if (/kernel|gpu|shard|tile|render|simulat/i.test(text)) return "gpu";
+  if (/verif|check/i.test(text)) return "verify";
+  return "plan";
 }
 
-function renderLeft(s: Snapshot) {
-  const t = currentTask();
-  $("prompt").textContent = t ? t.prompt : "waiting for a question";
-  const model = t?.notes.find((n) => n.text.startsWith("planning with "));
-  $("orch-model").textContent = model ? model.text.replace("planning with ", "· ") : "· Claude";
-  const { at } = t ? stepIndex(t) : { at: -1 };
-  const counts: string[] = t
-    ? ["", `${t.notes.length} notes`, `${s.devices.filter((d) => d.online).length} devices`, `${t.jobs.length} subtasks`,
-       `${t.jobs.filter((j) => j.state === "running").length} running`, `${t.jobs.filter((j) => j.state === "accepted").length}/${t.jobs.length} ok`, ""]
-    : [];
-  $("steps").innerHTML = STEPS.map((name, i) => {
-    const cls = i < at ? "done" : i === at ? "active" : "";
-    return `<li class="${cls}"><i></i>${esc(name)}${t && i <= at && counts[i] ? `<small>${esc(counts[i]!)}</small>` : ""}</li>`;
-  }).join("");
-
-  const notes = $("notes");
-  if (!t || t.id !== notesTask) {
-    notes.innerHTML = "";
-    notesTask = t?.id ?? "";
-    notesShown = 0;
+function activity(t: TaskView, s: Snapshot): Act[] {
+  const acts: Act[] = t.notes.map((n) => ({ t: n.t, tool: toolOf(n.text), text: n.text.replace(/^planning with /, "planning with ") }));
+  const starts = t.jobs.flatMap((j) => j.attempts.map((a) => a.startedAt));
+  if (t.jobs.length) {
+    const online = s.devices.filter((d) => d.online);
+    const llm = online.filter((d) => d.caps.llm).length;
+    const gpu = online.filter((d) => d.caps.gpu).length;
+    acts.push({ t: (starts.length ? Math.min(...starts) : s.now) - 1, tool: "list_compute()", text: `${online.length} devices online · ${llm} with a local LLM · ${gpu} with a GPU` });
+    acts.push({ t: (starts.length ? Math.min(...starts) : s.now) - 0.5, tool: "plan", text: `split into ${t.jobs.length} subtask${t.jobs.length === 1 ? "" : "s"}: ${t.jobs.map((j) => j.kind).filter((k, i, a) => a.indexOf(k) === i).join(", ")}` });
   }
-  if (t) {
-    for (; notesShown < t.notes.length; notesShown++) {
-      const n = t.notes[notesShown]!;
-      const li = document.createElement("li");
-      li.innerHTML = `<time>${clock(n.t)}</time>${esc(n.text)}`;
-      notes.appendChild(li);
-      notes.scrollTop = notes.scrollHeight;
+  for (const j of t.jobs) {
+    for (const a of j.attempts) {
+      const d = devById.get(a.deviceId);
+      acts.push({ t: a.startedAt, tool: "dispatch", text: `${j.title} → ${devName(d, a.deviceId)}${a.backup ? " (backup)" : ""}` });
+      const end = a.startedAt + (a.metrics?.ms ?? 0) + 0.1;
+      if (a.state === "rejected") acts.push({ t: end, tool: "verify", text: `rejected ${devName(d, a.deviceId)} on ${j.title} · unpaid`, cls: "bad" });
+      if (a.state === "lost") acts.push({ t: end, tool: "dispatch", text: `lost ${devName(d, a.deviceId)} on ${j.title}, rerouting`, cls: "bad" });
+    }
+    if (j.verification) {
+      const last = Math.max(0, ...j.attempts.map((a) => a.startedAt + (a.metrics?.ms ?? 0)));
+      acts.push({ t: last + 0.2, tool: "verify", text: `${j.verification.ok ? "✓" : "✗"} ${j.verification.method}: ${j.title}`, cls: j.verification.ok ? "ok" : "bad" });
     }
   }
-
-  const online = s.devices.filter((d) => d.online);
-  const lines = online.map((d) => {
-    const llm = d.caps.llm ? `${d.caps.llm.model} (${d.caps.llm.tier}, ${Math.round(d.caps.llm.tokPerSec)} tok/s)` : "no LLM";
-    const gpu = d.caps.gpu ? ` · GPU ${d.caps.gpu.name}` : "";
-    const st = d.currentJobId ? `<span class="busy">busy</span>` : `<span class="d">${d.status.state}</span>`;
-    return `<span class="k">→</span> ${esc(kindInfo(d.caps.kind).label.replace(/s$/, ""))} <b>${esc(devName(d, d.id))}</b>\n   <span class="d">${esc(llm + gpu)}</span> · ${st}`;
-  });
-  $("compute").innerHTML = lines.length ? lines.join("\n") : `<span class="d">no devices online: open the join link on a phone</span>`;
+  if (t.state === "synthesizing" || t.answer) acts.push({ t: t.finishedAt ?? s.now, tool: "answer", text: "writing the answer from verified results" });
+  return acts.sort((a, b) => a.t - b.t);
 }
 
-// ---------- right: subtasks ----------
-function renderRight(s: Snapshot) {
-  const t = currentTask();
-  const jobs = t?.jobs ?? [];
-  $("job-count").textContent = jobs.length ? `· ${jobs.filter((j) => j.state === "accepted").length}/${jobs.length} verified` : "";
-  const online = s.devices.filter((d) => d.online);
-  $("jobs").innerHTML = jobs
-    .map((j) => {
-      const candidates = online.filter((d) => canRun(d, j.requires)).length;
-      const first = j.attempts[0] ? devById.get(j.attempts[0].deviceId) : undefined;
-      const color = first ? kindInfo(first.caps.kind).color : "#9fc4ff";
-      const who = j.attempts
-        .map((a) => {
-          const d = devById.get(a.deviceId);
-          const cls = a.state === "accepted" ? "ok" : a.state === "rejected" || a.state === "lost" ? "bad" : "run";
-          const ms = a.metrics?.ms ?? (a.state === "running" ? s.now - a.startedAt : undefined);
-          const c = d ? kindInfo(d.caps.kind).color : "#888";
-          return `<div class="${cls}"><i style="background:${c}"></i>${esc(devName(d, a.deviceId))}${a.backup ? " (backup)" : ""} · ${a.state}<small>${ms !== undefined ? (ms / 1000).toFixed(1) + "s" : ""}</small></div>`;
-        })
-        .join("");
-      const done = j.attempts.filter((a) => a.state === "accepted" || a.state === "submitted").length;
-      const pct = j.state === "accepted" ? 100 : j.state === "failed" ? 100 : j.state === "verifying" ? 85 : j.attempts.length ? Math.min(80, 25 + done * 30) : 5;
-      const ver = j.verification ? `<div class="why">${j.verification.ok ? "✓" : "✗"} ${esc(j.verification.method)}: ${esc(j.verification.detail.slice(0, 120))}</div>` : "";
-      return `<div class="job" style="--c:${color}"><div class="top"><span class="kind">${j.kind.toUpperCase()}</span><span class="title">${esc(j.title)}</span><span class="state ${j.state}">${j.state}</span></div>
-        <div class="why">${esc(needs(j))} · ${candidates} eligible · ${credits(j.priceMicros)} cr</div>${who}${ver}<div class="bar"><b style="width:${pct}%"></b></div></div>`;
+function phase(t: TaskView, s: Snapshot): string {
+  const jobs = t.jobs;
+  const ok = jobs.filter((j) => j.state === "accepted").length;
+  if (t.state === "failed") return "the task failed";
+  if (t.state === "done" && !jobs.length) return `answered directly in ${(((t.finishedAt ?? s.now) - t.createdAt) / 1000).toFixed(1)}s`;
+  if (t.state === "done") return `done in ${(((t.finishedAt ?? s.now) - t.createdAt) / 1000).toFixed(1)}s · ${ok}/${jobs.length} subtasks verified`;
+  if (t.state === "synthesizing") return "writing the answer";
+  if (!jobs.length) return t.notes.length ? "planning the work" : "reading the question";
+  const running = jobs.filter((j) => j.state === "running").length;
+  const verifying = jobs.filter((j) => j.state === "verifying").length;
+  const devices = new Set(jobs.flatMap((j) => j.attempts.filter((a) => a.state === "running").map((a) => a.deviceId))).size;
+  if (running) return `running ${running} of ${jobs.length} subtasks on ${devices} device${devices === 1 ? "" : "s"}`;
+  if (verifying) return `verifying ${verifying} result${verifying === 1 ? "" : "s"} · ${ok}/${jobs.length} ok`;
+  return `choosing compute for ${jobs.length} subtasks`;
+}
+
+function computeChips(t: TaskView): string {
+  const seen = new Map<string, string>();
+  for (const j of t.jobs)
+    for (const a of j.attempts) {
+      const prev = seen.get(a.deviceId);
+      const st = a.state === "running" ? "run" : a.state === "accepted" || a.state === "submitted" ? "ok" : "bad";
+      if (!prev || st === "run") seen.set(a.deviceId, st);
+    }
+  if (!seen.size) return "";
+  return `<div class="chips">${[...seen]
+    .map(([id, st]) => {
+      const d = devById.get(id);
+      const color = d ? kindInfo(d.caps.kind).color : "#9fc4ff";
+      return `<button type="button" class="chip ${st}" data-dev="${esc(id)}" style="--c:${color}"><i></i>${esc(d?.caps.name ?? id)}</button>`;
     })
-    .join("") || `<div class="why">subtasks appear here once the orchestrator plans them</div>`;
-
-  const c = t?.cost;
-  $("money").innerHTML = c
-    ? `<span>paid to devices</span><b>${credits(c.providerMicros)} cr</b><span>platform fee</span><b>${credits(c.platformMicros)} cr</b><span>orchestrator (Claude)</span><b>${usd(c.orchestratorMicros)}</b><span>same work on a frontier API</span><b>${usd(c.frontierEquivMicros)}</b><span>requester wallet</span><b>${usd(s.wallet.balanceMicros)}</b>`
-    : `<span>requester wallet</span><b>${usd(s.wallet.balanceMicros)}</b>`;
-
-  const answer = $("answer");
-  const key = t?.answer ? `${t.id}:${t.answer.length}` : t?.error ? `${t.id}:err` : "";
-  if (answer.dataset.key !== key) {
-    answer.dataset.key = key;
-    answer.innerHTML = t?.answer ? markdown(t.answer) : t?.error ? `<h2>Task failed</h2>${esc(t.error)}` : "";
-  }
+    .join("")}</div>`;
 }
+
+function actRow(a: Act): string {
+  return `<li class="${a.cls ?? ""}"><span class="tool">${esc(a.tool)}</span><span class="txt">${esc(a.text)}</span><time>${clock(a.t)}</time></li>`;
+}
+
+function renderChat(s: Snapshot) {
+  const thread = $("thread");
+  const nearBottom = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 60;
+  const tasks = s.tasks.slice().sort((a, b) => a.createdAt - b.createdAt).slice(-6);
+  const model = tasks.flatMap((t) => t.notes).find((n) => n.text.startsWith("planning with "));
+  const who = `<div class="who"><b>${esc(PRODUCT_NAME)}</b><span>${esc(model ? model.text.replace("planning with ", "") : "Claude")} + the pool</span></div>`;
+  if (!tasks.length) {
+    thread.innerHTML = `<div class="msg bot">${who}<p class="intro">Ask the pool anything. I plan with Claude, split the work across the phones and Macs in the galaxy, check every result, and pay each device that got it right.</p></div>`;
+  } else {
+    thread.innerHTML = tasks
+      .map((t) => {
+        const acts = activity(t, s);
+        const open = expanded.has(t.id);
+        const live = t.state !== "done" && t.state !== "failed";
+        const shown = open ? acts : acts.slice(-4);
+        const online = s.devices.filter((d) => d.online);
+        const computeList = open
+          ? `<pre class="compute">${online
+              .map((d) => {
+                const llm = d.caps.llm ? `${d.caps.llm.model} (${d.caps.llm.tier}, ${Math.round(d.caps.llm.tokPerSec)} tok/s)` : "no LLM";
+                const gpu = d.caps.gpu ? ` · GPU ${d.caps.gpu.name}` : "";
+                return `<span class="k">→</span> ${esc(devName(d, d.id))}  <span class="d">${esc(llm + gpu)} · ${d.currentJobId ? "busy" : d.status.state}</span>`;
+              })
+              .join("\n")}</pre>`
+          : "";
+        const c = t.cost;
+        const cost =
+          t.state === "done" || c.providerMicros
+            ? `<div class="cost"><span>paid to devices <b>${credits(c.providerMicros)} cr</b></span><span>platform fee <b>${credits(c.platformMicros)} cr</b></span><span>orchestrator <b>${usd(c.orchestratorMicros)}</b></span><span>frontier API <b>${usd(c.frontierEquivMicros)}</b></span></div>`
+            : "";
+        const body = t.answer ? `<div class="answer">${markdown(t.answer)}</div>` : t.error ? `<div class="answer failed"><h2>Task failed</h2><p>${esc(t.error)}</p></div>` : "";
+        return `<div class="msg user"><p>${esc(t.prompt)}</p></div>
+          <div class="msg bot${live ? " live" : ""}">${who}
+            <div class="phase"><i></i>${esc(phase(t, s))}</div>
+            ${computeChips(t)}
+            ${acts.length ? `<ol class="acts">${shown.map(actRow).join("")}</ol>` : ""}
+            ${acts.length > 4 || t.jobs.length ? `<button type="button" class="more" data-task="${esc(t.id)}">${open ? "hide activity" : `show full activity · ${acts.length} steps`}</button>` : ""}
+            ${computeList}
+            ${body}${cost}
+          </div>`;
+      })
+      .join("");
+  }
+  const newest = tasks[tasks.length - 1]?.id ?? "";
+  if (nearBottom || newest !== lastTaskId) thread.scrollTop = thread.scrollHeight;
+  lastTaskId = newest;
+  $("wallet").textContent = `wallet ${usd(s.wallet.balanceMicros)} · Creem`;
+}
+
+$("thread").addEventListener("click", (e) => {
+  const el = (e.target as HTMLElement).closest("button");
+  if (!el) return;
+  if (el.dataset.task) {
+    const id = el.dataset.task;
+    if (expanded.has(id)) expanded.delete(id);
+    else expanded.add(id);
+    if (state) renderChat(state);
+  } else if (el.dataset.dev) {
+    pinnedId = pinnedId === el.dataset.dev ? "" : el.dataset.dev;
+    renderCard();
+  }
+});
 
 function inline(s: string): string {
   return esc(s)
@@ -176,7 +213,7 @@ function inline(s: string): string {
 
 function markdown(md: string): string {
   const lines = md.split("\n");
-  let html = `<h2>${inline(lines.shift() ?? "")}</h2>`;
+  let html = `<h2>${inline((lines.shift() ?? "").replace(/^#+ /, ""))}</h2>`;
   let inList = false;
   for (const raw of lines) {
     const line = raw.trim();
@@ -196,12 +233,17 @@ function markdown(md: string): string {
 }
 
 // ---------- galaxy ----------
+const sky = new Sky($("sky") as unknown as HTMLCanvasElement, () => {
+  const r = $("galaxy").getBoundingClientRect();
+  return { starX: r.left + r.width / 2, starY: r.top + r.height * CORE_Y, horizonFromBottom: 0.07, shade: 0 };
+});
 const canvas = $("galaxy") as unknown as HTMLCanvasElement;
 const ctx = canvas.getContext("2d")!;
+const textCanvas = $("galaxy-text") as unknown as HTMLCanvasElement;
+const tctx = textCanvas.getContext("2d")!;
 type Fx = { glow: number; flare: number; bad: number; born: number; x: number; y: number };
 const fx = new Map<string, Fx>();
 const floats: { x: number; y: number; text: string; t0: number; color: string }[] = [];
-const dust = Array.from({ length: 260 }, (_, i) => ({ x: Math.random(), y: Math.random(), r: Math.random() * 1.1 + 0.2, p: i }));
 
 function fxOf(id: string): Fx {
   let f = fx.get(id);
@@ -225,156 +267,167 @@ function layout(w: number, h: number) {
   return online;
 }
 
+// pixel layer: one cell per dotCssPx, ordered-dithered with the same blue noise as the worker sky
+let cols = 0;
+let rows = 0;
+let img: ImageData | null = null;
+let cells = new Uint32Array(0);
+const packed = new Map<string, number>();
+function pack(hex: string): number {
+  let v = packed.get(hex);
+  if (v === undefined) {
+    const n = parseInt(hex.slice(1), 16);
+    v = (0xff << 24) | ((n & 0xff) << 16) | (n & 0xff00) | ((n >> 16) & 0xff);
+    v >>>= 0;
+    packed.set(hex, v);
+  }
+  return v;
+}
+function plot(x: number, y: number, c: number) {
+  if (x >= 0 && y >= 0 && x < cols && y < rows) cells[y * cols + x] = c;
+}
+function dither(x: number, y: number, tone: number, c: number) {
+  if (tone > 0 && threshold(x, y) < tone) plot(x, y, c);
+}
+function block(cx: number, cy: number, size: number, c: number) {
+  const o = Math.floor(size / 2);
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) plot(cx - o + x, cy - o + y, c);
+}
+function halo(cx: number, cy: number, radius: number, gain: number, c: number) {
+  const R = Math.ceil(radius);
+  for (let y = -R; y <= R; y++)
+    for (let x = -R; x <= R; x++) {
+      const d = Math.hypot(x, y);
+      if (d <= radius) dither(cx + x, cy + y, gain * Math.exp((-3 * d) / radius), c);
+    }
+}
+function ring(cx: number, cy: number, radius: number, gain: number, c: number) {
+  const steps = Math.max(12, Math.ceil(radius * 6.3));
+  for (let i = 0; i < steps; i++) {
+    const a = (i / steps) * Math.PI * 2;
+    const x = Math.round(cx + Math.cos(a) * radius);
+    const y = Math.round(cy + Math.sin(a) * radius);
+    dither(x, y, gain, c);
+  }
+}
+function spikes(cx: number, cy: number, len: number, gain: number, c: number) {
+  for (let i = 1; i <= len; i++) {
+    const tone = gain * (1 - i / (len + 1));
+    dither(cx + i, cy, tone, c);
+    dither(cx - i, cy, tone, c);
+    dither(cx, cy + i, tone, c);
+    dither(cx, cy - i, tone, c);
+  }
+}
+
+function label(text: string, x: number, y: number, color: string, font: string, alpha = 1) {
+  tctx.globalAlpha = alpha;
+  tctx.font = font;
+  tctx.fillStyle = "#050a24";
+  tctx.fillText(text, Math.round(x) + 2, Math.round(y) + 2);
+  tctx.fillStyle = color;
+  tctx.fillText(text, Math.round(x), Math.round(y));
+}
+
+const MONO = "ui-monospace, \"SF Mono\", SFMono-Regular, Menlo, \"Roboto Mono\", monospace";
+const WORDS = "-apple-system, BlinkMacSystemFont, \"SF Pro Text\", system-ui, \"Segoe UI\", Roboto, sans-serif";
+
 function draw(now: number) {
-  const dpr = Math.min(2, devicePixelRatio || 1);
+  sky.tick(now);
   const w = canvas.clientWidth;
   const h = canvas.clientHeight;
-  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) {
-    canvas.width = Math.round(w * dpr);
-    canvas.height = Math.round(h * dpr);
+  const c = Math.max(1, Math.ceil(w / dotCssPx));
+  const r = Math.max(1, Math.ceil(h / dotCssPx));
+  if (c !== cols || r !== rows || !img) {
+    cols = canvas.width = c;
+    rows = canvas.height = r;
+    img = ctx.createImageData(cols, rows);
+    cells = new Uint32Array(img.data.buffer);
   }
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  ctx.clearRect(0, 0, w, h);
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  if (textCanvas.width !== Math.round(w * dpr) || textCanvas.height !== Math.round(h * dpr)) {
+    textCanvas.width = Math.round(w * dpr);
+    textCanvas.height = Math.round(h * dpr);
+  }
+  tctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  tctx.clearRect(0, 0, w, h);
+  tctx.textAlign = "center";
+  cells.fill(0);
   const t = now / 1000;
-
-  // aurora ribbons
-  for (let b = 0; b < 3; b++) {
-    const g = ctx.createLinearGradient(0, 0, 0, h);
-    g.addColorStop(0, "rgba(73,227,180,0)");
-    g.addColorStop(0.5, `rgba(${b === 1 ? "90,140,255" : "73,227,180"},${0.05 + 0.02 * Math.sin(t * 0.4 + b)})`);
-    g.addColorStop(1, "rgba(73,227,180,0)");
-    ctx.fillStyle = g;
-    ctx.beginPath();
-    ctx.moveTo(0, h * (0.25 + b * 0.12));
-    for (let x = 0; x <= w; x += 24) ctx.lineTo(x, h * (0.25 + b * 0.12) + Math.sin(x / 140 + t * 0.3 + b * 2) * 40);
-    ctx.lineTo(w, h * (0.45 + b * 0.12));
-    for (let x = w; x >= 0; x -= 24) ctx.lineTo(x, h * (0.45 + b * 0.12) + Math.sin(x / 170 - t * 0.25 + b) * 30);
-    ctx.fill();
-  }
-  for (const d of dust) {
-    ctx.globalAlpha = 0.25 + 0.25 * Math.sin(t * 1.3 + d.p);
-    ctx.fillStyle = "#cfe0ff";
-    ctx.fillRect(d.x * w, d.y * h, d.r, d.r);
-  }
-  ctx.globalAlpha = 1;
+  const cell = (v: number) => Math.round(v / dotCssPx);
 
   const online = layout(w, h);
   const task = currentTask();
   const cx = w / 2;
-  const cy = h * 0.5;
-  const thinking = task && (task.state === "planning" || task.state === "synthesizing");
+  const cy = h * CORE_Y;
+  const thinking = !!task && (task.state === "planning" || task.state === "synthesizing");
+  const working = online.some((d) => d.currentJobId);
+  sky.setBusy(thinking || working);
 
   // cluster labels
-  ctx.font = "600 12px ui-monospace, Menlo, monospace";
-  ctx.textAlign = "center";
   for (const k of KINDS) {
     const n = online.filter((d) => d.caps.kind === k.kind).length;
-    ctx.fillStyle = n ? k.color : "rgba(244,248,255,.18)";
-    ctx.globalAlpha = n ? 0.75 : 1;
-    ctx.fillText(`${k.label.toUpperCase()} · ${n}`, k.at[0] * w, k.at[1] * h - Math.min(w, h) * 0.13);
+    label(`${k.label.toUpperCase()} · ${n}`, k.at[0] * w, k.at[1] * h - Math.min(w, h) * 0.13, n ? k.color : "rgba(244,248,255,.3)", `600 12px ${MONO}`, n ? 0.9 : 1);
   }
-  ctx.globalAlpha = 1;
 
-  // beams
+  // beams: dashed cell lines with packets travelling to each busy device
+  const ccx = cell(cx);
+  const ccy = cell(cy);
   for (const d of online) {
     const f = fxOf(d.id);
     f.glow += ((d.currentJobId ? 1 : 0) - f.glow) * 0.08;
     if (f.glow < 0.02) continue;
-    const col = kindInfo(d.caps.kind).color;
-    ctx.strokeStyle = col;
-    ctx.globalAlpha = 0.35 * f.glow;
-    ctx.lineWidth = 1.2;
-    ctx.setLineDash([4, 6]);
-    ctx.lineDashOffset = -t * 30;
-    ctx.beginPath();
-    ctx.moveTo(cx, cy);
-    ctx.lineTo(f.x, f.y);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    const col = pack(kindInfo(d.caps.kind).color);
+    const tx = cell(f.x);
+    const ty = cell(f.y);
+    const n = Math.max(Math.abs(tx - ccx), Math.abs(ty - ccy));
+    const march = Math.floor(t * 12);
+    for (let i = 0; i <= n; i++) {
+      if ((i + march) % 6 > 2) continue;
+      dither(Math.round(ccx + ((tx - ccx) * i) / n), Math.round(ccy + ((ty - ccy) * i) / n), 0.8 * f.glow, col);
+    }
     for (let p = 0; p < 2; p++) {
       const q = (t * 0.6 + p * 0.5 + (d.joinedAt % 1000) / 1000) % 1;
-      ctx.globalAlpha = f.glow;
-      ctx.fillStyle = "#fff";
-      ctx.beginPath();
-      ctx.arc(cx + (f.x - cx) * q, cy + (f.y - cy) * q, 2, 0, Math.PI * 2);
-      ctx.fill();
+      if (f.glow > 0.4) block(Math.round(ccx + (tx - ccx) * q), Math.round(ccy + (ty - ccy) * q), 2, pack("#f4f8ff"));
     }
   }
-  ctx.globalAlpha = 1;
 
-  // orchestrator core
-  const pulse = thinking ? 0.5 + 0.5 * Math.sin(t * 5) : 0.3;
-  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, 46 + pulse * 18);
-  core.addColorStop(0, "rgba(255,255,255,.95)");
-  core.addColorStop(0.25, "rgba(159,196,255,.6)");
-  core.addColorStop(1, "rgba(159,196,255,0)");
-  ctx.fillStyle = core;
-  ctx.beginPath();
-  ctx.arc(cx, cy, 64, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = "#f4f8ff";
-  ctx.font = "700 13px ui-monospace, Menlo, monospace";
-  ctx.fillText("ORCHESTRATOR", cx, cy + 52);
-  ctx.font = "12px ui-monospace, Menlo, monospace";
-  ctx.fillStyle = "rgba(244,248,255,.6)";
-  ctx.fillText(task ? task.state : "idle", cx, cy + 68);
+  // orchestrator core: the sky draws the star; add a stepped pulse ring while thinking
+  if (thinking) {
+    const phase = Math.floor(t * 6) % 6;
+    ring(ccx, ccy, 14 + phase * 3, 0.9 - phase * 0.13, pack("#9fc4ff"));
+  }
+  label("ORCHESTRATOR", cx, cy + 52, "#f4f8ff", `700 13px ${MONO}`);
+  label(task ? task.state : "idle", cx, cy + 68, "rgba(244,248,255,.6)", `12px ${MONO}`);
 
   // stars
   for (const d of online) {
     const f = fxOf(d.id);
-    const col = kindInfo(d.caps.kind).color;
+    const color = kindInfo(d.caps.kind).color;
+    const col = pack(color);
     const age = Math.max(0, (now - f.born) / 1000);
     const birth = Math.min(1, age / 0.8);
     f.flare *= 0.965;
     f.bad *= 0.96;
     const big = d.caps.kind === "cloud" ? 1.8 : d.caps.kind === "mac" ? 1.25 : 1;
-    const twinkle = 0.75 + 0.25 * Math.sin(t * 2.2 + d.joinedAt);
-    const r = (2.6 + 2.6 * f.glow + 3 * f.flare) * big * birth;
-    if (age < 1.6) {
-      ctx.strokeStyle = col;
-      ctx.globalAlpha = 1 - age / 1.6;
-      ctx.beginPath();
-      ctx.arc(f.x, f.y, age * 40, 0, Math.PI * 2);
-      ctx.stroke();
+    const twinkle = Math.floor(t * 4 + (d.joinedAt % 7)) % 5 === 0 ? 0.7 : 1;
+    const x = cell(f.x);
+    const y = cell(f.y);
+    const rad = (2.6 + 2.6 * f.glow + 3 * f.flare) * big * birth;
+    if (age < 1.6) ring(x, y, (age * 40) / dotCssPx, 1 - age / 1.6, col);
+    halo(x, y, (rad * (4 + 5 * f.glow + 8 * f.flare)) / dotCssPx, (0.35 + 0.6 * f.glow + 0.7 * f.flare) * twinkle, f.bad > 0.1 ? pack("#ff7a8a") : col);
+    block(x, y, Math.max(1, Math.round((rad / dotCssPx) * 1.4)), pack("#f4f8ff"));
+    if (f.glow > 0.3 || f.flare > 0.1) spikes(x, y, Math.round((rad * 4) / dotCssPx), Math.max(f.glow, f.flare), pack("#f4f8ff"));
+    if (d.id === cardId()) {
+      const box = Math.round(rad / dotCssPx) + 6;
+      for (let i = -box; i <= box; i++) if (Math.abs(i) > box - 3) {
+        plot(x + i, y - box, col); plot(x + i, y + box, col); plot(x - box, y + i, col); plot(x + box, y + i, col);
+      }
     }
-    const halo = ctx.createRadialGradient(f.x, f.y, 0, f.x, f.y, r * (4 + 5 * f.glow + 8 * f.flare));
-    halo.addColorStop(0, f.bad > 0.1 ? "#ff7a8a" : col);
-    halo.addColorStop(1, "rgba(0,0,0,0)");
-    ctx.globalAlpha = (0.25 + 0.6 * f.glow + 0.7 * f.flare) * twinkle;
-    ctx.fillStyle = halo;
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, r * (4 + 5 * f.glow + 8 * f.flare), 0, Math.PI * 2);
-    ctx.fill();
-    ctx.globalAlpha = (0.45 + 0.55 * Math.max(f.glow, f.flare)) * twinkle;
-    ctx.fillStyle = "#fff";
-    ctx.beginPath();
-    ctx.arc(f.x, f.y, r, 0, Math.PI * 2);
-    ctx.fill();
-    if (f.glow > 0.3 || f.flare > 0.1) {
-      ctx.globalAlpha = 0.9 * f.glow;
-      ctx.strokeStyle = "#fff";
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(f.x - r * 4, f.y);
-      ctx.lineTo(f.x + r * 4, f.y);
-      ctx.moveTo(f.x, f.y - r * 4);
-      ctx.lineTo(f.x, f.y + r * 4);
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 0.55 + 0.45 * f.glow;
-    ctx.fillStyle = col;
-    ctx.font = "11px ui-monospace, Menlo, monospace";
-    ctx.textAlign = "center";
-    ctx.fillText(devName(d, d.id).slice(0, 28), f.x, f.y + r + 16);
+    label(devName(d, d.id).slice(0, 28), f.x, f.y + rad + 16, color, `11px ${MONO}`, 0.6 + 0.4 * f.glow);
     const job = d.currentJobId ? jobById.get(d.currentJobId) : undefined;
-    if (job && f.glow > 0.2) {
-      ctx.globalAlpha = f.glow;
-      ctx.fillStyle = "#ffe7a6";
-      ctx.font = "600 12px -apple-system, system-ui, sans-serif";
-      ctx.fillText(`▸ ${job.title.slice(0, 34)}`, f.x, f.y - r - 12);
-    }
+    if (job && f.glow > 0.2) label(`▸ ${job.title.slice(0, 34)}`, f.x, f.y - rad - 12, "#ffe7a6", `600 12px ${WORDS}`, f.glow);
   }
-  ctx.globalAlpha = 1;
 
   for (let i = floats.length - 1; i >= 0; i--) {
     const fl = floats[i]!;
@@ -383,19 +436,22 @@ function draw(now: number) {
       floats.splice(i, 1);
       continue;
     }
-    ctx.globalAlpha = 1 - a;
-    ctx.fillStyle = fl.color;
-    ctx.font = "700 14px ui-monospace, Menlo, monospace";
-    ctx.fillText(fl.text, fl.x, fl.y - 20 - a * 40);
+    const stepped = Math.floor(a * 8) / 8;
+    label(fl.text, fl.x, fl.y - 20 - stepped * 40, fl.color, `700 14px ${MONO}`, 1 - stepped);
   }
-  ctx.globalAlpha = 1;
+  tctx.globalAlpha = 1;
+  ctx.putImageData(img!, 0, 0);
+  placeCard(w, h);
   requestAnimationFrame(draw);
 }
 requestAnimationFrame(draw);
 
 function onEvent(e: DashEvent) {
   if (e.type === "device.joined") fxOf(e.deviceId).born = performance.now();
-  if (e.type === "job.accepted") fxOf(e.deviceId).flare = 1.4;
+  if (e.type === "job.accepted") {
+    fxOf(e.deviceId).flare = 1.4;
+    sky.flareUp();
+  }
   if (e.type === "job.rejected") {
     const f = fxOf(e.deviceId);
     f.bad = 1;
@@ -407,6 +463,128 @@ function onEvent(e: DashEvent) {
   }
 }
 
+// ---------- device card (hover or click a star) ----------
+let hoverId = "";
+let pinnedId = "";
+const card = $("device-card");
+const cardId = () => (pinnedId && devById.get(pinnedId)?.online ? pinnedId : hoverId);
+
+function jobPct(j: JobView): number {
+  const done = j.attempts.filter((a) => a.state === "accepted" || a.state === "submitted").length;
+  if (j.state === "accepted" || j.state === "failed") return 100;
+  if (j.state === "verifying") return 85;
+  return j.attempts.length ? Math.min(80, 25 + done * 30) : 5;
+}
+
+function renderCard() {
+  const d = devById.get(cardId());
+  if (!d || !d.online) {
+    card.hidden = true;
+    card.dataset.id = "";
+    return;
+  }
+  const info = kindInfo(d.caps.kind);
+  const job = d.currentJobId ? jobById.get(d.currentJobId) : undefined;
+  const word = d.status.state === "away" ? "away" : job || d.currentJobId ? "working" : "ready";
+  const llm = d.caps.llm;
+  const platform = d.caps.platform
+    .split(" · ")
+    .filter((p) => !(llm && p.includes(llm.model)))
+    .join(" · ");
+  const cloud = d.caps.kind === "cloud";
+  const specs = [
+    d.caps.cores ? `<span><b>${d.caps.cores}</b>${cloud ? "parallel slots" : "CPU cores"}</span>` : "",
+    d.caps.ramGb ? `<span><b>${d.caps.ramGb}</b>GB RAM</span>` : "",
+    llm ? `<span><b>${Math.round(llm.tokPerSec)}</b>tok/s</span>` : "",
+  ].join("");
+  let work = `<div class="dc-idle">${word === "away" ? "away from the pool" : "ready for a subtask"}</div>`;
+  if (job) {
+    const a = job.attempts.find((x) => x.deviceId === d.id);
+    const ms = a?.metrics?.ms ?? (a && a.state === "running" ? (state?.now ?? Date.now()) - a.startedAt : undefined);
+    const ver = job.verification
+      ? `<div class="why">${job.verification.ok ? "✓" : "✗"} ${esc(job.verification.method)}: ${esc(job.verification.detail.slice(0, 90))}</div>`
+      : "";
+    work = `<div class="dc-job"><div class="dc-jt"><span class="kind">${job.kind.toUpperCase()}</span><span>${esc(job.title)}</span></div>
+      <div class="why">${a ? esc(a.state) : esc(job.state)}${a?.backup ? " (backup)" : ""}${ms !== undefined ? ` · ${(ms / 1000).toFixed(1)}s` : ""} · ${credits(job.priceMicros)} cr</div><div class="why">${esc(needs(job))} · ${(state?.devices ?? []).filter((x) => x.online && canRun(x, job.requires)).length} eligible</div>${ver}<div class="bar"><b style="width:${jobPct(job)}%"></b></div></div>`;
+  } else if (d.currentJobId) {
+    work = `<div class="dc-job"><div class="dc-jt"><span>${esc(d.currentJobId)}</span></div></div>`;
+  }
+  const battery = d.status.battery !== null ? `<span>${Math.round(d.status.battery * (d.status.battery <= 1 ? 100 : 1))}%${d.status.charging ? " ⚡" : ""}</span>` : "";
+  card.style.setProperty("--c", info.color);
+  card.innerHTML = `<div class="dc-top"><span class="kind">${esc(info.label.replace(/s$/, "").toUpperCase())}</span><b>${esc(d.caps.name)}</b><em class="dc-state ${word}"><i></i>${word}</em></div>
+    ${d.owner && d.owner !== d.caps.name ? `<div class="dc-owner">${esc(d.owner)}</div>` : ""}
+    ${platform ? `<div class="dc-platform">${esc(platform)}</div>` : ""}
+    ${specs ? `<div class="dc-specs">${specs}</div>` : ""}
+    ${llm ? `<div class="dc-line"><span>model</span>${esc(llm.model)} · ${esc(llm.tier)}</div>` : `<div class="dc-line"><span>model</span>no local LLM</div>`}
+    ${d.caps.gpu ? `<div class="dc-line"><span>gpu</span>${esc(d.caps.gpu.name)}</div>` : ""}
+    ${work}
+    <div class="dc-foot"><span>earned <b>${credits(d.earnedMicros)} cr</b></span><span class="ok">✓ ${d.jobsAccepted}</span><span class="bad">✗ ${d.jobsRejected}</span>${battery}</div>`;
+  card.hidden = false;
+  card.dataset.id = d.id;
+  card.classList.toggle("pinned", pinnedId === d.id);
+}
+
+function placeCard(w: number, h: number) {
+  if (card.hidden) return;
+  const f = fx.get(card.dataset.id ?? "");
+  if (!f) return;
+  const cw = card.offsetWidth;
+  const ch = card.offsetHeight;
+  let x = f.x + 24;
+  if (x + cw > w - 12) x = f.x - 24 - cw;
+  x = Math.max(12, Math.min(w - cw - 12, x));
+  const y = Math.max(12, Math.min(h - ch - 12, f.y - ch / 2));
+  card.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
+}
+
+function starAt(e: PointerEvent): string {
+  const r = canvas.getBoundingClientRect();
+  const x = e.clientX - r.left;
+  const y = e.clientY - r.top;
+  let best = "";
+  let bestD = 26;
+  for (const d of state?.devices ?? []) {
+    if (!d.online) continue;
+    const f = fx.get(d.id);
+    if (!f) continue;
+    const dist = Math.hypot(f.x - x, f.y - y);
+    if (dist < bestD) {
+      bestD = dist;
+      best = d.id;
+    }
+  }
+  return best;
+}
+
+const stage = $("stage");
+stage.addEventListener("pointermove", (e) => {
+  if (!(e.target instanceof HTMLCanvasElement)) return;
+  const id = starAt(e);
+  stage.classList.toggle("pointing", !!id);
+  if (id !== hoverId) {
+    hoverId = id;
+    renderCard();
+  }
+});
+stage.addEventListener("pointerleave", () => {
+  hoverId = "";
+  stage.classList.remove("pointing");
+  renderCard();
+});
+stage.addEventListener("click", (e) => {
+  if (!(e.target instanceof HTMLCanvasElement)) return;
+  const id = starAt(e as PointerEvent);
+  pinnedId = id && id !== pinnedId ? id : "";
+  hoverId = id;
+  renderCard();
+});
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && pinnedId) {
+    pinnedId = "";
+    renderCard();
+  }
+});
+
 function apply(s: Snapshot) {
   state = s;
   devById.clear();
@@ -414,8 +592,8 @@ function apply(s: Snapshot) {
   jobById.clear();
   for (const t of s.tasks) for (const j of t.jobs) jobById.set(j.id, j);
   renderHeader(s);
-  renderLeft(s);
-  renderRight(s);
+  renderChat(s);
+  renderCard();
 }
 
 function connect() {
@@ -430,23 +608,37 @@ function connect() {
 fetch("/api/state").then((r) => r.json()).then((s: Snapshot) => state ?? apply(s)).catch(() => {});
 connect();
 
+const askInput = $("prompt-input") as HTMLTextAreaElement;
+const askSend = $("ask-send") as HTMLButtonElement;
+function fitAsk() {
+  askInput.style.height = "auto";
+  askInput.style.height = `${askInput.scrollHeight}px`;
+}
+askInput.addEventListener("input", fitAsk);
+
 $("ask").addEventListener("submit", async (e) => {
   e.preventDefault();
-  const input = $("prompt-input") as HTMLTextAreaElement;
-  const prompt = input.value.trim();
-  if (!prompt) return;
-  const button = $("ask").querySelector("button")!;
-  button.disabled = true;
+  const prompt = askInput.value.trim();
+  if (!prompt || askSend.disabled) return;
+  askSend.disabled = true;
+  askSend.textContent = "sending";
   $("ask-error").textContent = "";
   try {
     const r = await fetch("/api/tasks", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ prompt }) });
     if (!r.ok) $("ask-error").textContent = ((await r.json().catch(() => ({}))) as { error?: string }).error ?? `error ${r.status}`;
-    else input.value = "";
+    else {
+      askInput.value = "";
+      fitAsk();
+      askInput.blur();
+    }
+  } catch (err) {
+    $("ask-error").textContent = String(err);
   } finally {
-    button.disabled = false;
+    askSend.disabled = false;
+    askSend.textContent = "run";
   }
 });
-($("prompt-input") as HTMLTextAreaElement).addEventListener("keydown", (e) => {
+askInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
     ($("ask") as HTMLFormElement).requestSubmit();
