@@ -30,6 +30,7 @@ async function page(entry: string, css: string, template: string): Promise<strin
 const pages: [string, string, string, string][] = [
   ["index.html", "main.ts", "style.css", "index.html"],
   ["dash.html", "dash.ts", "dash.css", "dash.html"],
+  ["promo.html", "promo.ts", "promo.css", "promo.html"],
 ];
 
 await rm(outDir, { recursive: true, force: true });
