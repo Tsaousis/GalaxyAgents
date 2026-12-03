@@ -18,7 +18,14 @@ const name = arg("name") ?? hostname().replace(/\.local$/, "");
 const model = arg("model", process.env.MODEL ?? "qwen2.5:7b")!;
 const llmBase = (arg("llm", process.env.LLM_BASE_URL) ?? "http://localhost:11434/v1").replace(/\/$/, "");
 const tier = (arg("tier") ?? (/(^|[^\d.])(0\.5|1\.5|1|2|3)b/i.test(model) ? "small" : "medium")) as LlmTier;
-const kind: DeviceKind = platform() === "darwin" ? "mac" : "web";
+const requestedKind = arg("kind");
+const kind: DeviceKind =
+  requestedKind === "mac" || requestedKind === "iphone" || requestedKind === "ipad" || requestedKind === "web"
+    ? requestedKind
+    : platform() === "darwin"
+      ? "mac"
+      : "web";
+const platformLabel = arg("platform") ?? `${platform() === "darwin" ? "macOS" : platform()} ${release()}`;
 const deviceId = `local-${createHash("sha256").update(`${hostname()}|${name}`).digest("hex").slice(0, 16)}`;
 
 const llm = createVerdaInference({ apiKey: "local", model, fallbackModel: model, baseUrl: llmBase, timeoutMs: 120_000, hedgeAfterMs: 1e9 });
@@ -27,7 +34,7 @@ let tokPerSec = 20;
 const caps = (): Capabilities => ({
   kind,
   name,
-  platform: `${platform() === "darwin" ? "macOS" : platform()} ${release()} · ${model} (local)`,
+  platform: `${platformLabel} · ${model} (local)`,
   cores: cpus().length,
   ramGb: Math.round(totalmem() / 2 ** 30),
   llm: { model, tier, tokPerSec: llm.tokensPerSecond() || tokPerSec },
