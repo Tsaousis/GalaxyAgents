@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { startCoordinator } from "./coordinator";
+import { DEFAULT_TIMING, startCoordinator } from "./coordinator";
 import { createBilling } from "./creem/index";
 import { createKernelToolchain } from "./gpu/index";
 import { createKeenable } from "./keenable";
@@ -9,6 +9,10 @@ import { createVerdaCloud } from "./verda/index";
 const repoRoot = join(import.meta.dir, "..");
 const port = Number(process.env.PORT) || 8790;
 const searchMode = process.env.KEENABLE_SEARCH_MODE === "realtime" ? "realtime" : "pro";
+const leaseMs = (name: string, fallback: number) => {
+  const value = Number(process.env[name]);
+  return Number.isFinite(value) && value > 0 ? value : fallback;
+};
 
 if (!process.env.KEENABLE_API_KEY) console.warn("KEENABLE_API_KEY is not set: /k/search and /k/fetch will fail");
 
@@ -34,6 +38,13 @@ const coordinator = startCoordinator({
   createOrchestrator,
   createBilling,
   seedWalletMicros: process.env.SEED_WALLET_MICROS ? Number(process.env.SEED_WALLET_MICROS) : undefined,
+  timing: {
+    leaseMs: {
+      gpu: leaseMs("GPU_LEASE_MS", DEFAULT_TIMING.leaseMs.gpu),
+      read: leaseMs("READ_LEASE_MS", DEFAULT_TIMING.leaseMs.read),
+      research: leaseMs("RESEARCH_LEASE_MS", DEFAULT_TIMING.leaseMs.research),
+    },
+  },
   cloud: verda ? [verda] : [],
   cloudAfterMs: process.env.VERDA_AFTER_MS ? Number(process.env.VERDA_AFTER_MS) : undefined,
 });
