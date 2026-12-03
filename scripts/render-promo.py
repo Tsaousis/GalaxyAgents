@@ -2,7 +2,7 @@
 """Render web/dist/promo.html to a 1080x1920 MP4 loop and a still PNG.
 
 Needs: bun (cd web && bun run build), ffmpeg, python playwright and a Chrome/Chromium binary.
-Usage: scripts/render-promo.py [--fps 60] [--out docs/promo/borealis-promo.mp4] [--chrome PATH]
+Usage: scripts/render-promo.py [--fps 60] [--out docs/promo/galaxyagents-promo.mp4] [--chrome PATH]
 """
 import argparse
 import glob
@@ -31,7 +31,7 @@ def find_chrome() -> str | None:
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--fps", type=int, default=60)
-    parser.add_argument("--out", default=str(ROOT / "docs/promo/borealis-promo.mp4"))
+    parser.add_argument("--out", default=str(ROOT / "docs/promo/galaxyagents-promo.mp4"))
     parser.add_argument("--still-at", type=float, default=6.0, help="seconds into the loop for the PNG")
     parser.add_argument("--chrome", default=os.environ.get("CHROME") or find_chrome())
     args = parser.parse_args()
