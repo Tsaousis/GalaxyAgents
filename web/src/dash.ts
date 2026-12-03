@@ -364,12 +364,6 @@ function draw(now: number) {
   const working = online.some((d) => d.currentJobId);
   sky.setBusy(thinking || working);
 
-  // cluster labels
-  for (const k of KINDS) {
-    const n = online.filter((d) => d.caps.kind === k.kind).length;
-    label(`${k.label.toUpperCase()} · ${n}`, k.at[0] * w, k.at[1] * h - Math.min(w, h) * 0.13, n ? k.color : "rgba(244,248,255,.3)", `600 12px ${MONO}`, n ? 0.9 : 1);
-  }
-
   // beams: dashed cell lines with packets travelling to each busy device
   const ccx = cell(cx);
   const ccy = cell(cy);
