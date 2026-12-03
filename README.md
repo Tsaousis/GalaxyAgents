@@ -226,6 +226,20 @@ This uses simulated devices, a stand-in kernel toolchain and cloud runner, and r
 
 `scripts/check-publish` checks everything `git add .` would add for keys, personal identifiers, build output and binaries.
 
+## Joining a Mac on macOS 15 (or Linux) as a full LLM worker
+
+The native app needs macOS 26.4. On older macOS, `worker/local.ts` joins the pool with a local model served by [Ollama](https://ollama.com) and takes `read` and `research` jobs. It needs no API keys: page search and fetch go through the coordinator's `/k/*` proxy.
+
+```sh
+brew install ollama && ollama serve &        # or install the Ollama app
+ollama pull qwen2.5:7b                        # 1.5b/3b models join as tier "small" (read only)
+curl -fsSL https://bun.sh/install | bash
+git clone https://github.com/Tsaousis/GalaxyAgents && cd GalaxyAgents && bun install
+bun worker/local.ts --server https://<coordinator> --name "My MacBook" --model qwen2.5:7b
+```
+
+Options: `--tier small|medium` overrides the tier guessed from the model name, and `--llm URL` points at any other OpenAI-compatible server. For local workers to keep their jobs, start the coordinator with `BACKUP_AFTER_MS=60000 VERDA_AFTER_MS=15000`, so Verda does not take over after 5 s.
+
 ## What is real and what is not
 
 - **Earnings are credits, not cash.** A device earns credits it can spend on the pool. A payout moves them from the earnings wallet to the same owner's spendable wallet. There is no cash withdrawal.
