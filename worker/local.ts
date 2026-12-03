@@ -26,8 +26,8 @@ const kind: DeviceKind =
       ? "mac"
       : "web";
 const platformLabel = arg("platform") ?? `${platform() === "darwin" ? "macOS" : platform()} ${release()}`;
-const reportedCores = Number(arg("cores")) || cpus().length;
-const reportedRamGb = Number(arg("ram")) || Math.round(totalmem() / 2 ** 30);
+const reportedCores = arg("cores") === undefined ? cpus().length : Number(arg("cores"));
+const reportedRamGb = arg("ram") === undefined ? Math.round(totalmem() / 2 ** 30) : Number(arg("ram"));
 const deviceId = `local-${createHash("sha256").update(`${hostname()}|${name}`).digest("hex").slice(0, 16)}`;
 
 const llm = createVerdaInference({ apiKey: "local", model, fallbackModel: model, baseUrl: llmBase, timeoutMs: 120_000, hedgeAfterMs: 1e9 });
