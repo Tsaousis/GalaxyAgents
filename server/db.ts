@@ -23,6 +23,7 @@ export interface Store {
   saveDevice(d: DeviceRecord): void;
   saveTask(task: TaskView): void;
   recentTasks(limit: number): TaskView[];
+  loadTask(id: string): TaskView | null;
   saveJobResult(jobId: string, resultJson: string): void;
   loadJobResult(jobId: string): string | null;
   close(): void;
@@ -113,6 +114,7 @@ export function openStore(path: string): Store {
     "INSERT INTO tasks (id, created_at, json) VALUES (?, ?, ?) ON CONFLICT(id) DO UPDATE SET json = excluded.json",
   );
   const tasksRecent = db.prepare("SELECT json FROM tasks ORDER BY created_at DESC LIMIT ?");
+  const taskById = db.prepare("SELECT json FROM tasks WHERE id = ?");
 
   const ledger: LedgerApi = {
     credit(account, amountMicros, type, ref, memo) {
@@ -170,6 +172,10 @@ export function openStore(path: string): Store {
     },
     recentTasks(limit) {
       return (tasksRecent.all(limit) as { json: string }[]).map((r) => JSON.parse(r.json) as TaskView);
+    },
+    loadTask(id) {
+      const row = taskById.get(id) as { json: string } | null;
+      return row ? (JSON.parse(row.json) as TaskView) : null;
     },
     saveJobResult(jobId, resultJson) {
       resultUpsert.run(jobId, Date.now(), resultJson);

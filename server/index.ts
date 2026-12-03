@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { parseList } from "./api/v1";
 import { DEFAULT_TIMING, startCoordinator } from "./coordinator";
 import { createBilling } from "./creem/index";
 import { createKernelToolchain } from "./gpu/index";
@@ -47,6 +48,7 @@ const coordinator = startCoordinator({
   },
   cloud: verda ? [verda] : [],
   cloudAfterMs: process.env.VERDA_AFTER_MS ? Number(process.env.VERDA_AFTER_MS) : undefined,
+  api: { keys: parseList(process.env.API_KEYS), corsOrigins: parseList(process.env.API_CORS_ORIGINS) },
 });
 
 if (verda) {

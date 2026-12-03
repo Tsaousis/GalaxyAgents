@@ -39,6 +39,7 @@ import { frontierEquivMicros, priceCloudJob, priceGpuAttempts, priceJob, splitPr
 import type { CloudJobContext, CloudRunner } from "./verda/types";
 import { encodePng, tileDims, unpackGpuResult } from "./tiles";
 import { taskPicture } from "./picture";
+import { API_PREFIX, createApiV1, type ApiConfig, type SubmitResult } from "./api/v1";
 import { gpuAgree, gpuShapeError, verifyFinding } from "./verify";
 
 export const REQUESTER_ACCOUNT = "requester:demo";
@@ -93,6 +94,7 @@ export interface CoordinatorOptions {
   cloudAfterMs?: number;
   backupAfterMs?: number;
   gpuBackupMinMs?: number;
+  api?: ApiConfig;
 }
 
 export const DEFAULT_CLOUD_AFTER_MS = 4_000;
@@ -400,6 +402,29 @@ export function startCoordinator(opts: CoordinatorOptions): Coordinator {
     const msg = JSON.stringify({ t: "event", event } satisfies ServerToDash);
     for (const ws of dashes) ws.send(msg);
     changed();
+    if (event.type === "task.done") {
+      const waiting = taskWaiters.get(event.taskId);
+      taskWaiters.delete(event.taskId);
+      for (const wake of waiting ?? []) wake();
+    }
+  }
+
+  const taskWaiters = new Map<string, Set<() => void>>();
+
+  function waitForTask(id: string, ms: number): Promise<void> {
+    const task = tasks.get(id);
+    if (!task || task.state === "done" || task.state === "failed") return Promise.resolve();
+    return new Promise((done) => {
+      const set = taskWaiters.get(id) ?? new Set();
+      taskWaiters.set(id, set);
+      const wake = () => {
+        clearTimeout(timer);
+        set.delete(wake);
+        done();
+      };
+      const timer = setTimeout(wake, ms);
+      set.add(wake);
+    });
   }
 
   function persistTask(task: Task) {
@@ -1703,23 +1728,25 @@ export function startCoordinator(opts: CoordinatorOptions): Coordinator {
     return req.headers.get("cf-connecting-ip")?.trim() || forwarded || srv.requestIP(req)?.address || "unknown";
   }
 
-  async function handleCreateTask(req: Request, srv: { requestIP(req: Request): { address: string } | null }): Promise<Response> {
-    const body = (await req.json().catch(() => null)) as { prompt?: unknown } | null;
-    const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
-    if (!prompt) return json({ error: "prompt is required" }, 400);
+  function submitTask(prompt: string, client: string | null): SubmitResult {
     const running = [...tasks.values()].filter((t) => t.state !== "done" && t.state !== "failed").length;
     if (running >= MAX_RUNNING_TASKS) {
       log(`task refused: ${running} tasks already running`);
-      return json({ error: `The pool is already working on ${running} tasks. Try again when one finishes.`, code: "busy" }, 429);
+      return { ok: false, status: 429, code: "busy", message: `The pool is already working on ${running} tasks. Try again when one finishes.`, retryAfterSec: 5 };
     }
-    const client = clientKey(req, srv);
     if (client) {
       const now = Date.now();
       const recent = (submissions.get(client) ?? []).filter((t) => now - t < TASK_RATE_WINDOW_MS);
       if (recent.length >= TASK_RATE_PER_CLIENT) {
         submissions.set(client, recent);
         log(`task refused: ${client} already sent ${recent.length} tasks in the last minute`);
-        return json({ error: `At most ${TASK_RATE_PER_CLIENT} questions a minute from one place. Try again in a moment.`, code: "rate_limited" }, 429);
+        return {
+          ok: false,
+          status: 429,
+          code: "rate_limited",
+          message: `At most ${TASK_RATE_PER_CLIENT} questions a minute from one place. Try again in a moment.`,
+          retryAfterSec: Math.max(1, Math.ceil((recent[0]! + TASK_RATE_WINDOW_MS - now) / 1000)),
+        };
       }
       recent.push(now);
       submissions.set(client, recent);
@@ -1728,10 +1755,13 @@ export function startCoordinator(opts: CoordinatorOptions): Coordinator {
     const balance = ledger.balance(REQUESTER_ACCOUNT);
     if (balance <= 0) {
       log(`task rejected: wallet empty (${fmtUsd(balance)})`);
-      return json(
-        { error: "wallet is empty", code: "insufficient_funds", balanceMicros: balance, account: REQUESTER_ACCOUNT, topup: "/api/billing/packs" },
-        402,
-      );
+      return {
+        ok: false,
+        status: 402,
+        code: "insufficient_funds",
+        message: "wallet is empty",
+        extra: { balanceMicros: balance, account: REQUESTER_ACCOUNT, topup: "/api/billing/packs" },
+      };
     }
     const task: Task = {
       id: newId("t"),
@@ -1751,8 +1781,30 @@ export function startCoordinator(opts: CoordinatorOptions): Coordinator {
     persistTask(task);
     changed();
     void runTask(task);
-    return json({ taskId: task.id });
+    return { ok: true, task: taskView(task) };
   }
+
+  async function handleCreateTask(req: Request, srv: { requestIP(req: Request): { address: string } | null }): Promise<Response> {
+    const body = (await req.json().catch(() => null)) as { prompt?: unknown } | null;
+    const prompt = typeof body?.prompt === "string" ? body.prompt.trim() : "";
+    if (!prompt) return json({ error: "prompt is required" }, 400);
+    const r = submitTask(prompt, clientKey(req, srv));
+    if (!r.ok) return json({ error: r.message, code: r.code, ...r.extra }, r.status);
+    return json({ taskId: r.task.id });
+  }
+
+  const apiV1 = createApiV1({
+    publicUrl: opts.publicUrl,
+    config: opts.api,
+    submit: submitTask,
+    getTask(id) {
+      const live = tasks.get(id);
+      return live ? taskView(live) : (historicTasks.find((t) => t.id === id) ?? store.loadTask(id));
+    },
+    listTasks: () => snapshot().tasks,
+    waitForTask,
+    log,
+  });
 
   const distRoot = resolve(opts.webDist);
 
@@ -1822,6 +1874,7 @@ export function startCoordinator(opts: CoordinatorOptions): Coordinator {
           if (srv.upgrade(req, { data: { role: "dash" } })) return undefined;
           return json({ error: "expected websocket" }, 426);
         }
+        if (path === API_PREFIX || path.startsWith(`${API_PREFIX}/`)) return await apiV1.handle(req, url, clientKey(req, srv));
         if (req.method === "OPTIONS") return withCors(new Response(null, { status: 204 }));
         if (path.startsWith("/api/billing/")) {
           const res = await billing.handle(req, url, { local: isLocalRequest(req, srv) });
