@@ -12,17 +12,17 @@
 <body>
 <canvas id="sky" aria-hidden="true"></canvas>
 <header>
-  <div class="brand"><b>{{PRODUCT_NAME}}</b><span>mission control</span></div>
-  <div class="join"><div><span>join the pool</span><b id="join-url"></b></div><div id="qr" class="qr"></div></div>
+  <div class="brand"><b>{{PRODUCT_NAME}}</b><span id="pool-line">connecting</span></div>
+  <div class="join"><div class="wallet-block"><b id="wallet-num">—</b><span id="wallet">credits · Creem wallet</span></div><div class="join-text"><span>join the pool</span><b id="join-url"></b></div><div id="qr" class="qr"></div></div>
 </header>
 <section id="chat" class="chat">
   <div id="thread" class="thread" aria-live="polite"></div>
   <form id="ask" class="ask">
     <div class="ask-line">
       <textarea id="prompt-input" rows="1" placeholder="Ask the pool" spellcheck="false" aria-label="Ask the pool"></textarea>
-      <button id="ask-send" type="submit">run</button>
+      <button id="ask-send" type="submit">return</button>
     </div>
-    <div class="ask-foot"><span id="wallet"></span><span>return to send · shift+return for a new line</span></div>
+    <div class="ask-foot"><span>return to send · shift+return for a new line</span></div>
     <div id="ask-error" class="error"></div>
   </form>
 </section>

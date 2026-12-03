@@ -188,7 +188,10 @@ function renderChat(s: Snapshot) {
   const newest = tasks[tasks.length - 1]?.id ?? "";
   if (nearBottom || newest !== lastTaskId) thread.scrollTop = thread.scrollHeight;
   lastTaskId = newest;
-  $("wallet").textContent = `wallet ${usd(s.wallet.balanceMicros)} · Creem`;
+  $("wallet-num").textContent = credits(s.wallet.balanceMicros);
+  $("wallet").textContent = `credits  ·  ${usd(s.wallet.balanceMicros)}  ·  Creem wallet`;
+  const on = s.devices.filter((d) => d.online).length;
+  $("pool-line").textContent = `${on} device${on === 1 ? "" : "s"} online`;
 }
 
 $("thread").addEventListener("click", (e) => {
