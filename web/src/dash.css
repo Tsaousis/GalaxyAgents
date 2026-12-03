@@ -260,7 +260,7 @@ main.pointing { cursor: pointer; }
 }
 
 /* stage look: type inked straight onto the sky, no boxes */
-:root { --hair: rgba(244, 248, 255, 0.26); --ink2: rgba(244, 248, 255, 0.78); --ink3: rgba(244, 248, 255, 0.6); --verified: #7df1cb; --red: #ff8f80; --mint: var(--verified); }
+:root { --hair: rgba(244, 248, 255, 0.32); --ink2: rgba(244, 248, 255, 0.92); --ink3: rgba(244, 248, 255, 0.78); --verified: #7df1cb; --red: #ff8f80; --mint: var(--verified); }
 body { gap: 28px 40px; padding: 44px 48px 40px; grid-template-columns: minmax(400px, 42%) 1fr; }
 .chat, main, .msg.user { background: none; }
 header, .chat { text-shadow: 0 0 1px rgba(5, 10, 36, 0.9), 0 0 3px rgba(5, 10, 36, 0.9), 0 0 8px rgba(5, 10, 36, 0.7); }
@@ -303,6 +303,7 @@ header { align-items: flex-start; padding: 0; }
 .answer .src, .cost { color: var(--ink3); }
 .cost { font: 400 12px/18px var(--numbers); }
 .cost b { color: var(--snow); }
+.acts li, .compute, .cost { text-shadow: 0 1px 2px rgba(5, 10, 36, 0.96), 0 0 7px rgba(5, 10, 36, 0.88); }
 
 .ask { padding: 18px 0 0; }
 .ask-line { align-items: baseline; padding-bottom: 10px; border-bottom: 1.5px solid rgba(244, 248, 255, 0.5); transition: border-color 0.45s ease-out; }
