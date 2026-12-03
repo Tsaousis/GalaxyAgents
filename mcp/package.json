@@ -1,0 +1,22 @@
+{
+  "name": "@galaxyagents/mcp",
+  "version": "0.1.0",
+  "private": true,
+  "description": "MCP server that exposes the GalaxyAgents coordinator HTTP API as tools",
+  "type": "module",
+  "bin": { "galaxyagents-mcp": "dist/src/index.js" },
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "start": "node dist/src/index.js",
+    "test": "npm run build && node --test dist/test/*.test.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.0"
+  }
+}
